@@ -28,10 +28,9 @@ TRANSLATES = re.compile(rf"(?<![\w$])(?:\$?\w+\.)?\$?(?:t|_)\(\s*+({STRING})(?:\
 OPENS = {"if": "if", "each": "for", "await": "if", "key": "if"}
 CLOSES = {"if": "endif", "each": "endfor", "await": "endif", "key": "endif"}
 # What stands between the word and the end of a tag that may hold a function: `{#each list as item}`.
-HELD = {
-    "each": re.compile(r"(.*)\sas\s", re.DOTALL), "await": re.compile(r"(.*?)(?:\s(?:then|catch)\b[^()]*)?$", re.DOTALL)
-}
-SHORT_CATCH = re.compile(r"\{#await\b.*\scatch\b\s*([\w$]*)\s*\}", re.DOTALL)
+AS_ITEM = re.compile(r"(.*)\sas\s", re.DOTALL)
+THEN = re.compile(r"\s(?:then|catch)\b")
+SHORT_CATCH = re.compile(r"\{#await\b.*\scatch\b\s*+([\w$]*+)\s*+\}", re.DOTALL)
 CATCHES = re.compile(r"catch\b\s*([\w$]*)")
 NOTHING = re.compile(r"(?:\s|<!--.{0,2000}?-->)*+", re.DOTALL)
 
@@ -100,9 +99,14 @@ class Component(Template):
         """Keeps the code of a tag such as `{#if list.some((a) => a.b)}` to be read as script."""
         word = TAG_WORD.match(self.source, start + 1, end - 1)
         place = word.end() if word else start + 1
-        held = HELD.get(word.group(1) if word else "")
-        inside = held.match(self.source, place, end - 1) if held else None
-        until = inside.end(1) if inside else end - 1
+        until = end - 1
+        if word and word.group(1) == "each" and (inside := AS_ITEM.match(self.source, place, until)):
+            until = inside.end(1)
+        elif word and word.group(1) == "await":
+            # The first `then` or `catch` that no bracket follows, as a function may hold one too.
+            after = max(place, *(self.source.rfind(bracket, place, until) + 1 for bracket in "()"))
+            if inside := THEN.search(self.source, after, until):
+                until = inside.start()
         if HAS_FUNCTION.search(self.source, place, until):
             self.functions.append((place, until))
 

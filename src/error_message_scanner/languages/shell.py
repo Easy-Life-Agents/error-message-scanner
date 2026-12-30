@@ -37,7 +37,7 @@ DECORATION = re.compile(
     re.IGNORECASE,
 )
 ESCAPES = re.compile(r"\\(?:033|e|x1[bB]|0?33)\[[\d;]*m|\\[nrt]|\\c$")
-FORMATS = re.compile(r"%[-+ #0]*\*?\d*(?:\.\d+)?[sdiufxXqbc]")
+FORMATS = re.compile(r"%[-+ #0]*+\*?\d*(?:\.\d+)?[sdiufxXqbc]")
 HIDDEN = re.compile(r"(?:2|&)>>?\s*/dev/null$|^>&\s*/dev/null$")
 # Asking whether something is there, or tidying up what may be gone. Hiding the error is how they are used.
 QUIET_USE = {
@@ -277,14 +277,19 @@ class ShellPack(LanguagePack):
                 return True
             alternative = block.type in BRANCHES or block.type == "case_item"
             if not alternative and outer.type != "redirected_statement":
-                last = next(
-                    (c for c in reversed(outer.children)
-                     if c.is_named and c.type not in self.comment_types and c.type not in BRANCHES), None,
-                )
-                if last != block:
+                if self._last_line(outer, state) != block.id:
                     return False
             block = outer
         return True
+
+    def _last_line(self, block: Node, state: State) -> int | None:
+        """The id of the last line of a block. Each line of it asks for this, so it is looked up once."""
+        if block.id not in state.facts.known:
+            state.facts.known[block.id] = next(
+                (c.id for c in reversed(block.children)
+                 if c.is_named and c.type not in self.comment_types and c.type not in BRANCHES), None,
+            )
+        return state.facts.known[block.id]
 
     # What a message holds
 

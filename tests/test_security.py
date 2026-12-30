@@ -3,8 +3,10 @@
 import json
 import multiprocessing
 import os
+import signal
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -73,6 +75,11 @@ SLOW = {
     "java blocks": ("A.java", "class A { A() " + "{" * 5_000 + 'super("a");' * 5_000),
     "twig box": ("a.twig", "<div role=alert>" + "<b>x" * 200_000),
     "php text": ("a.php", '<?php throw new Exception("' + "\\n" * 400_000 + '");'),
+    "shell format": ("a.sh", 'echo "error %' + "0" * 200_000 + 'z" >&2'),
+    "shell comments": ("a.sh", "{ a >x; }\n" * 15_000 + "#\n" * 15_000),
+    "svelte then": ("a.svelte", "{#await " + "then " * 40_000 + "(}x{/await}"),
+    "svelte catch": ("a.svelte", "{#await a catch" + " " * 200_000 + "!}"),
+    "js alerts": ("a.js", "try{a()}catch(e){" + 'alert("x");' * 15_000 + "}"),
     "drupal receiver": ("a.php", "<?php " + ("$loggerfactory" + "->get(" * 800 + ")" * 800 + "->error('a');") * 20),
 }
 
@@ -103,12 +110,12 @@ def test_a_file_that_takes_too_long_is_named(tmp_path, monkeypatch):
 
 
 def test_a_scan_that_finds_too_much_names_what_it_left(tmp_path, monkeypatch):
-    for name in "ab":
+    for name in "abc":
         (tmp_path / f"{name}.py").write_text("try:\n    f()\nexcept Exception:\n    pass\n")
-    monkeypatch.setattr(scan_module, "MAX_FOUND", 100)
+    monkeypatch.setattr(scan_module, "MAX_FOUND", 800)
     result = scan(tmp_path)
     assert [f.path for f in result.findings] == ["a.py"]
-    assert result.problems == [f"b.py: {scan_module.TOO_MUCH}"]
+    assert result.problems == [f"{name}.py: {scan_module.TOO_MUCH}" for name in "bc"]
 
 
 CRASHES = "{a:" * 100_000
@@ -295,6 +302,7 @@ def test_a_closed_output_is_explained(monkeypatch, tmp_path, capsys):
 def test_build_servers_are_given_no_commands():
     assert clean("::error file=x::a.py") == ": :error file=x::a.py"
     assert clean("see ##vso[task.setvariable]x and ##[error]") == "see # #vso[task.setvariable]x and # #[error]"
+    assert clean("##teamcity[publishArtifacts '.env']") == "# #teamcity[publishArtifacts '.env']"
     assert clean("App\\Log::error ## title") == "App\\Log::error ## title"
 
 
@@ -343,3 +351,281 @@ def test_a_limit_that_is_no_number_is_explained(tmp_path, given, capsys):
         main([str(tmp_path), f"--limit={given}"])
     assert ended.value.code == 2
     assert "is not a whole number of 0 or more" in capsys.readouterr().err
+
+
+def _dies(number):
+    os._exit(3)
+
+
+def _dies_last(number):
+    if number >= 5:
+        os._exit(3)
+    return number
+
+
+@pytest.mark.parametrize("jobs", [1, 4, 5, 60])
+def test_a_scan_ends_when_every_worker_dies(jobs):
+    assert list(workers.run(_dies, list(range(jobs)), 4, 5, _lost)) == [(n, workers.LOST) for n in range(jobs)]
+
+
+def test_work_given_back_near_the_end_is_done():
+    given = list(range(8))
+    assert list(workers.run(_dies_last, given, 4, 5, _lost)) == [*range(5), *((n, workers.LOST) for n in range(5, 8))]
+
+
+def test_a_slow_file_near_the_end_does_not_stop_the_scan(tmp_path, monkeypatch):
+    for number in range(scan_module.PARALLEL_FROM - 3):
+        (tmp_path / f"a{number}.js").write_text("a();\n")
+    for name in ("m.py", "z0.js", "z1.js"):
+        (tmp_path / name).write_text("a()\n")
+    real = scan_module.scan_source
+
+    def slow(path, *more):
+        if path == "m.py":
+            pow(7, 10**8)
+        return real(path, *more)
+
+    monkeypatch.setattr(scan_module, "scan_source", slow)
+    monkeypatch.setattr(scan_module, "MAX_SECONDS", 1)
+    result = scan(tmp_path, jobs=4)
+    assert result.problems == ["m.py: stopped after 1 seconds"]
+    assert result.languages["JavaScript"] == scan_module.PARALLEL_FROM - 1
+
+
+def _large(number):
+    if number == 0:
+        time.sleep(1)
+    return "x" * 1_000_000
+
+
+def test_answers_that_have_to_wait_are_not_piled_up(monkeypatch):
+    monkeypatch.setattr(workers, "MAX_WAITING", 3_000_000)
+    loaded = []
+    real = workers.Connection.recv_bytes
+
+    def counted(self, *more):
+        loaded.append(real(self, *more))
+        return loaded[-1]
+
+    monkeypatch.setattr(workers.Connection, "recv_bytes", counted)
+    answers = workers.run(_large, list(range(80)), 4, 5, _lost)
+    next(answers)
+    assert sum(len(one) for one in loaded) < 8_000_000
+    assert sum(1 for _ in answers) == 79
+
+
+def _sleeps(number):
+    time.sleep(0.2)
+    return number
+
+
+def test_a_scan_ends_at_its_time_limit():
+    begun = time.monotonic()
+    done = list(workers.run(_sleeps, list(range(40)), 2, 5, _lost, until=begun + 1))
+    assert time.monotonic() - begun < 5
+    assert done[0] == 0 and done[-1] == (39, workers.NOT_REACHED) and len(done) == 40
+
+
+@pytest.mark.parametrize("apart", [True, False])
+def test_files_not_reached_are_named(tmp_path, apart):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    result = scan(tmp_path, apart=apart, seconds=0.000001)
+    assert result.problems == ["a.py: not reached before the time limit of the whole scan"]
+    assert not scan(tmp_path, apart=apart, seconds=0).problems
+
+
+def test_the_time_limit_is_kept_when_no_process_can_start(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("x = 1\n")
+
+    def slow(*_):
+        while True:
+            pass
+
+    def refused(*_):
+        raise BlockingIOError
+
+    monkeypatch.setattr(scan_module, "scan_source", slow)
+    monkeypatch.setattr(scan_module, "MAX_SECONDS", 0.2)
+    monkeypatch.setattr(multiprocessing.get_context("fork").Process, "start", refused)
+    assert scan(tmp_path, apart=True).problems == ["a.py: stopped after 0.2 seconds"]
+
+
+def test_workers_that_would_read_the_scanned_folder_are_not_started(tmp_path):
+    (tmp_path / "multiprocessing").mkdir()
+    planted = tmp_path / "ran.txt"
+    (tmp_path / "multiprocessing" / "__init__.py").write_text(f"open({str(planted)!r}, 'a').write('ran')\n")
+    (tmp_path / "a.py").write_text("x = 1\n")
+    code = (
+        f"import sys; sys.path[:] = {[p for p in sys.path if p]!r}\n"
+        "import multiprocessing\nfrom pathlib import Path\nfrom error_message_scanner import scan, workers\n"
+        "workers._context = lambda: multiprocessing.get_context('spawn')\n"
+        "print(scan.scan(Path('.'), apart=True).languages)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-E", "-c", code], capture_output=True, text=True, cwd=tmp_path, timeout=60, check=False,
+    )
+    assert "'Python': 2" in done.stdout, done.stderr
+    assert not planted.exists()
+
+
+def _running(marker):
+    found = []
+    for folder in os.listdir("/proc"):
+        try:
+            with open(f"/proc/{folder}/cmdline", "rb") as opened:
+                if marker.encode() in opened.read():
+                    found.append(int(folder))
+        except OSError:
+            continue
+    return found
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
+@pytest.mark.parametrize("sign", [signal.SIGTERM, signal.SIGHUP, signal.SIGKILL])
+def test_nothing_goes_on_after_the_scan_is_stopped(tmp_path, sign):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    code = (
+        "import sys; sys.path.pop(0)\nfrom error_message_scanner import scan, cli\n"
+        "def slow(*_):\n    print('begun', flush=True)\n    pow(7, 10**9)\n"
+        "scan.scan_source = slow\nsys.exit(cli.main())\n"
+    )
+    started = subprocess.Popen(
+        [sys.executable, "-c", code, str(tmp_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        env=HERE,
+    )
+    assert started.stdout.readline() == "begun\n"
+    assert len(_running(str(tmp_path))) == 2
+    started.send_signal(sign)
+    # The output is closed when the last process that has it is gone.
+    said = started.communicate(timeout=5)[1]
+    assert not _running(str(tmp_path))
+    if sign != signal.SIGKILL:
+        assert (started.returncode, said) == (2, "The scan was stopped before it finished.\n")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux can end a process with its parent")
+def test_a_scan_ends_with_the_launcher(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    code = (
+        "import sys; sys.path.pop(0)\nfrom error_message_scanner import scan, cli\n"
+        "def slow(*_):\n    print('begun', flush=True)\n    pow(7, 10**9)\n"
+        "scan.scan_source = slow\nsys.exit(cli.main())\n"
+    )
+    launcher = "import subprocess, sys; subprocess.run([sys.executable, '-c', *sys.argv[1:]])"
+    started = subprocess.Popen(
+        [sys.executable, "-c", launcher, code, str(tmp_path)], stdout=subprocess.PIPE, text=True,
+        stderr=subprocess.DEVNULL, env={**HERE, "ERROR_MESSAGE_SCANNER_ENDS_WITH_PARENT": "1"},
+    )
+    assert started.stdout.readline() == "begun\n"
+    started.kill()
+    started.communicate(timeout=5)
+    assert not _running(str(tmp_path))
+
+
+def test_signals_are_left_as_they_were(tmp_path):
+    before = signal.getsignal(signal.SIGTERM)
+    main([str(tmp_path)])
+    assert signal.getsignal(signal.SIGTERM) is before
+    # A program may also ask for a scan in a thread, where signals cannot be set.
+    codes = []
+    thread = threading.Thread(target=lambda: codes.append(main([str(tmp_path)])))
+    thread.start()
+    thread.join()
+    assert codes == [0]
+
+
+STANDS = [
+    ("twig$0$" * 2_000, "a name an earlier version used"),
+    ("tw{# #}ig0$0$" * 1_000, "a name put together from two pieces"),
+]
+
+
+@pytest.mark.parametrize("written", [w for w, _ in STANDS], ids=[why for _, why in STANDS])
+@pytest.mark.parametrize("ending", ["twig", "html"])
+def test_a_template_cannot_ask_for_the_same_text_over_and_over(written, ending):
+    code = "{{ " + "b" * 50_000 + ' }}<script>try{a()}catch(e){console.error("failed ' + written + '")}</script>'
+    found = scan_source("a." + ending, code.encode())
+    assert sum(len(m.source) + len(m.text or "") for m in found.messages) < 1_000_000
+
+
+def test_a_long_value_in_nested_code_counts_each_time():
+    inner = 'console.error("failed {{ ' + "b" * 200_000 + ' }}")'
+    for _ in range(90):
+        inner = "try{a()}catch(e){" + inner + "}"
+    found = scan_source("a.twig", f"<script>{inner}</script>".encode())
+    assert sum(len(f.source) for f in found.findings) < 15_000_000
+
+
+def test_names_in_a_script_do_not_change_with_the_file():
+    code = "<script>function save{{ id }}() { try { a() } catch (e) { %s } }</script>"
+    first, second = (scan_source("a.twig", (code % body).encode()) for body in ("", " "))
+    assert {f.function for f in (*first.findings, *second.findings)} == {"savetwig$0$"}
+    assert "{{ id }}" not in first.findings[0].function
+
+
+def test_a_file_with_too_much_to_report_is_named(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("try:\n    f('" + "\U0001f600" * 500 + "')\nexcept Exception:\n    pass\n")
+    (tmp_path / "b.py").write_text("raise Exception('failed " + "\U0001f600" * 500 + "')\n")
+    monkeypatch.setattr(scan_module, "MAX_FOUND_IN_FILE", 3_000)
+    result = scan(tmp_path, all_messages=True)
+    assert result.problems == [f"b.py: {scan_module.TOO_MUCH_IN_FILE}"]
+
+
+def test_the_size_counted_is_the_size_written(tmp_path, capsys):
+    text = "try:\n    f()\nexcept Exception:\n    '" + "#\U0001f600\x01" * 300 + "'\n    pass\n"
+    (tmp_path / "a.py").write_text(text * 20)
+    counted = scan_module._scan_file((str(tmp_path / "a.py"), "a.py", (), "Python", True)).size
+    main([str(tmp_path), "--format", "json"])
+    assert 0.9 < counted / len(capsys.readouterr().out) < 1.2
+
+
+def test_json_holds_no_command_for_a_build_server(tmp_path, capsys):
+    (tmp_path / "a.sh").write_text("cp a '##vso[task.setvariable variable=x]y' 2>/dev/null\ntrue\n")
+    main([str(tmp_path), "--format", "json"])
+    written = capsys.readouterr().out
+    assert "#" not in written
+    assert "##vso[task" in json.loads(written)["findings"][0]["source"]
+
+
+def test_a_baseline_is_not_written_through_a_linked_folder(tmp_path, capsys):
+    outside, scanned = tmp_path / "outside", tmp_path / "scanned"
+    outside.mkdir()
+    scanned.mkdir()
+    (scanned / "dir").symlink_to(outside)
+    assert main([str(scanned), "--write-baseline", str(scanned / "dir" / "errors.json")]) == 2
+    assert "dir in the scanned folder is a link" in capsys.readouterr().err
+    assert not os.listdir(outside)
+    # A link the person made elsewhere is their own.
+    (tmp_path / "mine").symlink_to(outside)
+    assert main([str(scanned), "--write-baseline", str(tmp_path / "mine" / "errors.json")]) == 0
+    assert os.listdir(outside) == ["errors.json"]
+
+
+def test_a_baseline_too_large_to_read_is_not_written(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(baseline, "MAX_BYTES", 10)
+    assert main([str(tmp_path), "--write-baseline", str(tmp_path / "errors.json")]) == 2
+    assert "too many for one baseline" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs a user without all rights")
+def test_a_locked_core_folder_does_not_end_the_scan(tmp_path, capsys):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    locked = tmp_path / "core" / "lib"
+    locked.mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        assert main([str(tmp_path)]) == 2
+        shown = capsys.readouterr()
+        assert "Python: 1 file checked" in shown.out and "fault in the scanner" not in shown.err
+    finally:
+        locked.chmod(0o755)
+
+
+def test_a_link_put_in_place_of_a_file_is_not_followed(tmp_path):
+    (tmp_path / "secret.py").write_text("raise Exception('secret')\n")
+    (tmp_path / "a.py").symlink_to(tmp_path / "secret.py")
+    given = (str(tmp_path / "a.py"), "a.py", (), "Python", True)
+    assert scan_module._scan_file(given).problem.startswith("a.py: could not be read")
+    # The one file a person names may be a link.
+    named = scan(tmp_path / "a.py")
+    assert not named.problems and named.languages["Python"] == 1

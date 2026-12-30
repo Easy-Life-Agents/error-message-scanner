@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
 
 LOG = "log"
 SCREEN = "screen"
@@ -94,6 +95,11 @@ class Handler:
     accepted: bool = False
     parent: Handler | None = None
 
+    @cached_property
+    def is_logged(self) -> bool:
+        """True when a report that nobody is shown holds the cause. Asked once the whole file is read."""
+        return any(report.has_cause and report.goes_to != SCREEN for report in self.reports)
+
     def chain(self):
         handler = self
         while handler is not None:
@@ -167,6 +173,8 @@ class FileFacts:
     # How much has been recorded, and whether that is all one file may add.
     kept: int = 0
     full: bool = False
+    # What a language pack works out once for a node, by the node's id.
+    known: dict[int, object] = field(default_factory=dict)
 
     def has_room(self, size: int) -> bool:
         """Counts one more record. Nested code repeats the text inside it, so a small file can ask for gigabytes."""

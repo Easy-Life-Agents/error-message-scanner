@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import __version__, baseline, output
 from .model import SEVERITIES
-from .scan import BY_NAME, ScanResult, scan
+from .scan import BY_NAME, MAX_SCAN_SECONDS, ScanResult, scan
+from .workers import end_with_parent
+
+# Set by the Composer package's launcher, which cannot pass a signal on.
+END_WITH_PARENT = "ERROR_MESSAGE_SCANNER_ENDS_WITH_PARENT"
 
 
 def _count(text: str) -> int:
@@ -52,6 +60,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--allow-partial", action="store_true", help="do not exit with 2 for files whose syntax was not understood"
     )
+    parser.add_argument(
+        "--time-limit", type=_count, default=MAX_SCAN_SECONDS, metavar="SECONDS",
+        help=f"stop after this long and name the files not reached, 0 for no limit ({MAX_SCAN_SECONDS})",
+    )
     parser.add_argument("--version", action="version", version=__version__)
     return parser
 
@@ -93,10 +105,34 @@ def _write(text: str) -> bool:
     return True
 
 
+def _stop(*_: object) -> None:
+    raise KeyboardInterrupt
+
+
+@contextmanager
+def _stopped_by_signals() -> Iterator[None]:
+    """Ends the scan as Ctrl-C does when it is told to stop, with code 2 and no worker left behind."""
+    before = {}
+    if threading.current_thread() is threading.main_thread():
+        if os.environ.get(END_WITH_PARENT) and hasattr(signal, "SIGTERM"):
+            end_with_parent(signal.SIGTERM)
+        for name in ("SIGTERM", "SIGHUP"):
+            sign = getattr(signal, name, None)
+            # `nohup` has a program pass over SIGHUP.
+            if sign is not None and signal.getsignal(sign) == signal.SIG_DFL:
+                before[sign] = signal.signal(sign, _stop)
+    try:
+        yield
+    finally:
+        for sign, kept in before.items():
+            signal.signal(sign, kept)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Runs one scan. Code 1 means findings, so a fault in here must not end with it."""
     try:
-        return _main(argv)
+        with _stopped_by_signals():
+            return _main(argv)
     except SystemExit:
         # The help and the version are printed by then, which can fail as any output can.
         if not _write(""):
@@ -132,9 +168,10 @@ def _main(argv: list[str] | None) -> int:
         known = baseline.read(options.baseline) if options.baseline else set()
         result = scan(
             options.path, options.exclude, all_messages=options.all_messages, languages=options.language, apart=True,
+            seconds=options.time_limit,
         )
         if options.write_baseline:
-            baseline.write(options.write_baseline, result.findings)
+            baseline.write(options.write_baseline, result.findings, options.path)
             written = _write(
                 f"Recorded {len(result.findings)} findings in {output.clean(str(options.write_baseline))}.\n"
             )

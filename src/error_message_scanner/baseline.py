@@ -13,14 +13,25 @@ from .model import Finding
 from .output import clean
 
 VERSION = 1
-MAX_BYTES = 100_000_000
+# Reading JSON takes many times its size in memory.
+MAX_BYTES = 25_000_000
 
 
 class BaselineError(Exception):
     """The baseline file cannot be used. The message is for the person running the scan."""
 
 
-def write(path: Path, findings: list[Finding]) -> None:
+def _linked_folder(path: Path, scanned: Path) -> Path | None:
+    """A folder on the way from the scanned folder to `path` that is a link, and so may lead anywhere."""
+    file, top = Path(os.path.abspath(path)), Path(os.path.abspath(scanned))
+    if not file.is_relative_to(top):
+        return None
+    inside = list(file.relative_to(top).parents)[:-1]
+    return next((folder for folder in reversed(inside) if (top / folder).is_symlink()), None)
+
+
+def write(path: Path, findings: list[Finding], scanned: Path | None = None) -> None:
+    """Records the findings in `path`. A link in the folder `scanned` is never followed to it."""
     entries = [
         {"fingerprint": f.fingerprint, "rule": f.rule, "path": f.path, "function": f.function}
         for f in sorted(findings, key=lambda f: (f.path, f.line, f.rule))
@@ -30,6 +41,16 @@ def write(path: Path, findings: list[Finding]) -> None:
     if path.is_symlink():
         # A link in the code being scanned could point at any file of the person running this.
         raise BaselineError(f"{shown} is a link, so nothing was written. Give the path of the file itself.")
+    if scanned is not None and (linked := _linked_folder(path, scanned)):
+        raise BaselineError(
+            f"{clean(str(linked))} in the scanned folder is a link, so nothing was written. "
+            "Give the path of the real folder."
+        )
+    if len(text) > MAX_BYTES:
+        raise BaselineError(
+            f"{len(findings):,} findings are too many for one baseline, so nothing was written. "
+            "Scan the folders one by one, each with its own baseline."
+        )
     try:
         _replace(path, text)
     except OSError as error:

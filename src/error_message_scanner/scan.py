@@ -9,6 +9,7 @@ import re
 import signal
 import stat
 import threading
+import time
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -16,12 +17,12 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
-from .files import read_file, shown_name
+from .files import first_bytes, itself, read_file, shown_name
 from .findings import find
 from .languages import BY_EXTENSION, PACKS
 from .model import NOT_JUDGED, Finding, MessageEntry
 from .rules import load_rules
-from .workers import TOO_SLOW, run
+from .workers import NOT_REACHED, TOO_SLOW, run
 
 SKIPPED_FOLDERS = {
     "venv", "env", "node_modules", "vendor", "bower_components", "__pycache__",
@@ -49,12 +50,16 @@ INTERPRETERS = {
 EXAMPLES = 5
 MAX_BYTES = 2_000_000
 PARALLEL_FROM = 200
-# Processor time for one file. Ordinary files take a fraction of a second.
-MAX_SECONDS = 60
-# What a whole scan may keep, in characters, so that many odd files cannot fill the memory together.
-MAX_FOUND = 300_000_000
+# Processor time for one file. Ordinary files take a fraction of a second, and one near the size limit about two.
+MAX_SECONDS = 20
+# Time on the clock for a whole scan, so that many odd files cannot keep it busy for hours.
+MAX_SCAN_SECONDS = 1800
+# What one file and a whole scan may add to a report, in characters of JSON.
+MAX_FOUND_IN_FILE = 20_000_000
+MAX_FOUND = 100_000_000
 MAX_MANIFEST = 1_000_000
 TOO_MUCH = "the report was already too large to add more"
+TOO_MUCH_IN_FILE = "what was found in it is too large for a report"
 
 # The file, the path to show, its platforms, its language, and whether to keep its messages.
 Job = tuple[str, str, tuple[str, ...], str, bool]
@@ -80,6 +85,8 @@ class FileResult:
     statuses: Counter = field(default_factory=Counter)
     partly_read: bool = False
     problem: str = ""
+    # The size of what it adds to a report.
+    size: int = 0
 
 
 @dataclass
@@ -127,12 +134,11 @@ def _rules(names: tuple[str, ...]):
     return load_rules(list(names))
 
 
-def language_of(file: Path) -> str | None:
+def language_of(file: Path, links: bool = True) -> str | None:
     """The language of a file, from its extension or its first line. None when it is not code."""
     suffix = file.suffix.lower()
     if suffix == ".ts":
-        with file.open("rb") as opened:
-            first = opened.read(200)
+        first = first_bytes(file, links)
         # Videos and Qt's translations have the same extension.
         if b"\0" in first or first.lstrip(b"\xef\xbb\xbf \r\n\t").startswith((b"<?xml", b"<!DOCTYPE TS")):
             return None
@@ -140,8 +146,7 @@ def language_of(file: Path) -> str | None:
         return BY_EXTENSION[suffix].name
     if suffix in UNCHECKED:
         return UNCHECKED[suffix]
-    with file.open("rb") as opened:
-        first = opened.read(200).split(b"\n")[0].decode("utf-8", "replace")
+    first = first_bytes(file, links).split(b"\n")[0].decode("utf-8", "replace")
     if first.startswith("<?php"):
         return "PHP"
     if not first.startswith("#!"):
@@ -169,6 +174,18 @@ def scan_source(
         statuses=Counter(m.status for m in messages),
         partly_read=facts.partly_read,
     )
+
+
+def _size(result: FileResult) -> int:
+    """How long the JSON of this is. A path is repeated in each record, and one letter can take 12 characters."""
+    size = 0
+    for record in (*result.findings, *result.places, *result.messages):
+        text = json.dumps(vars(record))
+        # A number sign is written as six characters, and each key stands on a line of its own.
+        size += len(text) + 5 * text.count("#") + 10 * len(vars(record))
+        if size > MAX_FOUND_IN_FILE:
+            break
+    return size
 
 
 class _TooSlow(BaseException):
@@ -206,9 +223,13 @@ def _scan_file_apart(job: Job) -> FileResult:
     """Scans one file. The time limit is kept by whoever calls this."""
     full, shown, frameworks, language, keep_messages = job
     try:
-        result = scan_source(shown, read_file(full, MAX_BYTES), frameworks, language)
+        # A link put in its place since the folder was listed is not followed.
+        result = scan_source(shown, read_file(full, MAX_BYTES, links=False), frameworks, language)
         if not keep_messages:
             result.messages = []
+        result.size = _size(result)
+        if result.size > MAX_FOUND_IN_FILE:
+            return FileResult(shown, problem=f"{shown}: {TOO_MUCH_IN_FILE}")
         return result
     except OSError as error:
         return FileResult(shown, problem=f"{shown}: could not be read ({error.strerror})")
@@ -250,7 +271,16 @@ def _lost(job: Job, why: str) -> FileResult:
     shown = job[1]
     if why == TOO_SLOW:
         return FileResult(shown, problem=f"{shown}: stopped after {MAX_SECONDS} seconds")
+    if why == NOT_REACHED:
+        return FileResult(shown, problem=f"{shown}: not reached before the time limit of the whole scan")
     return FileResult(shown, problem=f"{shown}: could not be checked (its parser crashed or ran out of memory)")
+
+
+def _is_drupal_core(folder: Path) -> bool:
+    try:
+        return (folder / "lib" / "Drupal.php").is_file()
+    except OSError:  # error-scan: ok a folder that cannot be opened is named when its files are listed
+        return False
 
 
 def _is_java_package(root: Path, folder: Path, name: str) -> bool:
@@ -266,7 +296,7 @@ def _is_java_package(root: Path, folder: Path, name: str) -> bool:
 
 def scan(
     root: Path, exclude: list[str] | None = None, jobs: int | None = None, all_messages: bool = False,
-    languages: list[str] | None = None, apart: bool = False,
+    languages: list[str] | None = None, apart: bool = False, seconds: float | None = None,
 ) -> ScanResult:
     """Scans a folder or one file. The code scanned is read and never run.
 
@@ -275,8 +305,12 @@ def scan(
     one written to crash its parser cannot end this one. Many files are always
     read that way unless `jobs` is 1. A program that asks for it needs the
     usual `if __name__ == "__main__":`.
+    `seconds` is the time the whole scan may take, 0 for as long as it needs.
+    The files not reached by then are named in `problems`.
     """
     result = ScanResult()
+    seconds = MAX_SCAN_SECONDS if seconds is None else seconds
+    until = time.monotonic() + seconds if seconds else None
     work: list[Job] = []
     exclude = exclude or []
 
@@ -293,7 +327,7 @@ def scan(
 
     def take(file: Path, shown: str, drupal: bool) -> None:
         try:
-            language = language_of(file)
+            language = language_of(file, links=file == root)
         except OSError as error:
             # Its name does not say it is code, so it only matters when it can be run.
             if os.access(file, os.X_OK) or file == root:
@@ -302,12 +336,14 @@ def scan(
         if language in BY_NAME and languages and language not in languages:
             result.left_out[language] += 1
         elif language in BY_NAME:
-            work.append((str(file), shown, ("drupal",) if drupal else (), language, all_messages))
+            full = itself(file) if file == root else file
+            work.append((str(full), shown, ("drupal",) if drupal else (), language, all_messages))
         elif language is not None:
             result.skip(language, shown)
 
     if root.is_file():
         drupal = _inside_drupal(root)
+        # The person named this one, so a link is followed here and nowhere else.
         take(root, shown_name(root.name), drupal)
         if not (work or result.unchecked or result.left_out or result.problems):
             result.skip(UNKNOWN, shown_name(root.name))
@@ -320,7 +356,7 @@ def scan(
             kept = []
             for name in sorted(folders):
                 shown = shown_name((here / name).relative_to(root).as_posix())
-                core = name == "core" and (here / name / "lib" / "Drupal.php").is_file()
+                core = name == "core" and _is_drupal_core(here / name)
                 if (here / name).is_symlink():
                     result.links.append(shown)
                 elif (
@@ -358,14 +394,20 @@ def scan(
     workers = jobs or min(4, os.cpu_count() or 1)
     many = len(work) >= PARALLEL_FROM
     if work and (apart or (many and workers > 1)):
-        files = run(_scan_file_apart, work, workers if many else 1, MAX_SECONDS, _lost)
+        files = run(_scan_file_apart, work, workers if many else 1, MAX_SECONDS, _lost, _scan_file, until)
     else:
-        files = (_scan_file(job) for job in work)
+        files = (
+            _lost(job, NOT_REACHED) if until is not None and time.monotonic() >= until else _scan_file(job)
+            for job in work
+        )
     found = 0
-    for file in files:
-        found += sum(len(f.source) + len(f.problem) for f in file.findings) + sum(len(m.source) for m in file.messages)
-        if found > MAX_FOUND and not file.problem:
-            file.problem = f"{file.path}: {TOO_MUCH}"
+    for place, file in enumerate(files):
+        found += file.size
+        if found > MAX_FOUND:
+            # Nothing more can be added, so the files after it are not read either.
+            result.problems += [f"{job[1]}: {TOO_MUCH}" for job in work[place:]]
+            files.close()
+            break
         if file.problem:
             result.problems.append(file.problem)
             continue

@@ -14,7 +14,7 @@ from .scan import PLATFORM_LANGUAGE, UNKNOWN, ScanResult
 FORMAT_VERSION = 1
 
 # Build servers act on lines such as `::set-env` and `##vso[...]`, which scanned code could hold.
-BUILD_COMMAND = re.compile(r"^:(?=:)|#(?=#(?:\[|vso\[))", re.IGNORECASE)
+BUILD_COMMAND = re.compile(r"^:(?=:)|#(?=#(?:\[|vso\[|teamcity\[))", re.IGNORECASE)
 
 PLACES = {
     SCREEN: "a person sees it",
@@ -154,7 +154,7 @@ def _language(result: ScanResult, language: str, files: int, findings: list[Find
 
 
 def as_json(result: ScanResult, findings: list[Finding], known: int, all_messages: bool = False) -> str:
-    return json.dumps(
+    text = json.dumps(
         {
             "format_version": FORMAT_VERSION,
             "findings": [asdict(f) for f in findings],
@@ -178,4 +178,6 @@ def as_json(result: ScanResult, findings: list[Finding], known: int, all_message
             "problems": result.problems,
         },
         indent=2,
-    ) + "\n"
+    )
+    # Some build servers look for `##[` and `##vso[` anywhere in a line. A `#` only stands inside a text here.
+    return text.replace("#", "\\u0023") + "\n"

@@ -104,6 +104,7 @@ Useful options:
 - `--language PHP` checks one language. It may be repeated.
 - `--exclude '*/tests'` leaves out every folder named `tests`. It may be repeated.
 - `--format json` gives output for another program.
+- `--time-limit 600` stops after ten minutes. The default is 30 minutes, and 0 is no limit.
 - `--fail-on high` changes which findings give exit code 1. The default is `medium`.
 
 Folders such as `vendor`, `node_modules`, `contrib` and hidden ones are left out, and links are not followed. The
@@ -138,12 +139,16 @@ Record what is there today, then see only what is new:
 
 The code is only read, but it can be written to slow a scan down or to fool whoever reads the report.
 
-- A file larger than 2 MB is not read. One that takes more than a minute, or that crashes its parser, is
-  given up. Each is named as not checked, and the other files are still read.
+- A file larger than 2 MB is not read. One that takes more than 20 seconds of processor time, or that crashes its
+  parser, is given up. Each is named as not checked, and the other files are still read.
+- A whole scan stops after 30 minutes and names the files it did not reach. `--time-limit` changes that, in seconds.
 - What one file and one whole scan can add to a report is limited, and the report says when that happens.
 - The JSON holds pieces of the source as they are, which can include a password written in the code, or HTML. Escape
   every value before you show it on a page, and keep the report as private as the code.
-- A program that starts the scan for somebody else should set its own time and memory limits as well.
+- A program that starts the scan for somebody else should set its own time and memory limits as well. To stop a scan,
+  send it SIGTERM: it then ends with code 2 and leaves nothing running.
+- Where the system lets the scan start no other process, it reads the files itself. A file that crashes its parser
+  then ends the whole scan.
 
 ## List every error message
 
