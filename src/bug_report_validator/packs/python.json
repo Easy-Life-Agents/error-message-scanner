@@ -1,0 +1,17 @@
+{
+  "calls": [
+    {"names": ["exception"], "receiver": "(?i)log(ger|ging)?(\\(.*\\))?$", "goes_to": "log", "has_cause": true},
+    {"names": ["error", "critical", "fatal", "warning", "warn"], "receiver": "(?i)log(ger|ging)?(\\(.*\\))?$", "goes_to": "log"},
+    {"names": ["info", "debug"], "receiver": "(?i)log(ger|ging)?(\\(.*\\))?$", "goes_to": "log", "scored": false},
+    {"names": ["error", "warning"], "receiver": "(^|\\.)messages$", "goes_to": "screen", "message": 1},
+    {"names": ["exit"], "receiver": "^sys$", "goes_to": "screen", "text_only": true},
+    {"names": ["abort"], "receiver": "", "goes_to": "screen", "message": 1, "keyword": "description"},
+    {"names": ["print_exc", "print_exception"], "receiver": "^traceback$", "goes_to": "console", "message": null, "has_cause": true, "scored": false},
+    {"names": ["print"], "receiver": "", "goes_to": "console", "scored": false}
+  ],
+  "exceptions": [
+    {"names": ["HTTPException"], "goes_to": "screen", "message": 1, "keyword": "detail"},
+    {"names": ["SystemExit"], "goes_to": "screen", "text_only": true}
+  ],
+  "wrappers": ["_", "gettext", "gettext_lazy", "ugettext", "ugettext_lazy", "dedent"]
+}

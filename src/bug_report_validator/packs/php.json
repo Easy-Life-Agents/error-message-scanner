@@ -1,0 +1,12 @@
+{
+  "calls": [
+    {"names": ["emergency", "alert", "critical", "error", "warning"], "receiver": "(?i)log(ger)?(\\(.*\\))?$", "goes_to": "log"},
+    {"names": ["notice", "info", "debug", "log"], "receiver": "(?i)log(ger)?(\\(.*\\))?$", "goes_to": "log", "scored": false},
+    {"names": ["error_log"], "receiver": "", "goes_to": "log"},
+    {"names": ["trigger_error", "user_error"], "receiver": "", "goes_to": "log"},
+    {"names": ["syslog"], "receiver": "", "goes_to": "log", "message": 1},
+    {"names": ["die", "exit"], "receiver": "", "goes_to": "screen", "text_only": true}
+  ],
+  "exceptions": [],
+  "wrappers": ["sprintf", "_", "gettext"]
+}

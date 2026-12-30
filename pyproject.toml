@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bug-report-validator"
+version = "0.1.0"
+description = "Finds hidden errors and vague error messages in a code base."
+requires-python = ">=3.11"
+dependencies = [
+    "tree-sitter>=0.25,<0.28",
+    "tree-sitter-python>=0.25,<0.26",
+    "tree-sitter-php>=0.24,<0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "pip-audit"]
+
+[project.scripts]
+bug-report-validator = "bug_report_validator.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+bug_report_validator = ["packs/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "S", "BLE", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S603"]

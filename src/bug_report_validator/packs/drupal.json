@@ -1,0 +1,13 @@
+{
+  "calls": [
+    {"names": ["addError", "addWarning"], "receiver": "(?i)messenger(\\(\\))?$", "goes_to": "screen"},
+    {"names": ["addMessage"], "receiver": "(?i)messenger(\\(\\))?$", "requires": "(?i)error|warning", "goes_to": "screen"},
+    {"names": ["setErrorByName", "setError"], "receiver": "(?i)form_?state$", "goes_to": "screen", "message": 1},
+    {"names": ["form_set_error"], "receiver": "", "goes_to": "screen", "message": 1},
+    {"names": ["drupal_set_message"], "receiver": "", "requires": "(?i)error|warning", "goes_to": "screen"},
+    {"names": ["watchdog"], "receiver": "", "goes_to": "log", "message": 1},
+    {"names": ["watchdog_exception"], "receiver": "", "goes_to": "log", "message": 2, "has_cause": true, "scored": false},
+    {"names": ["logException"], "receiver": "(^|\\\\)Error$", "goes_to": "log", "message": 2, "has_cause": true, "scored": false}
+  ],
+  "wrappers": ["t", "TranslatableMarkup", "FormattableMarkup", "formatPlural"]
+}
