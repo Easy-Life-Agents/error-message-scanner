@@ -28,7 +28,7 @@ UNCHECKED = {
     ".tsx": "TypeScript", ".vue": "Vue", ".kt": "Kotlin", ".cs": "C#", ".go": "Go",
     ".rb": "Ruby", ".rs": "Rust", ".swift": "Swift", ".c": "C", ".h": "C", ".cc": "C++", ".cpp": "C++",
     ".hpp": "C++", ".scala": "Scala", ".pl": "Perl", ".sh": "Shell", ".ps1": "PowerShell", ".html": "HTML",
-    ".htm": "HTML", ".twig": "Twig", ".svelte": "Svelte", ".dart": "Dart", ".lua": "Lua", ".groovy": "Groovy",
+    ".htm": "HTML", ".svelte": "Svelte", ".dart": "Dart", ".lua": "Lua", ".groovy": "Groovy",
     ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".clj": "Clojure", ".fs": "F#", ".vb": "Visual Basic",
     ".m": "Objective-C", ".mm": "Objective-C", ".r": "R", ".jl": "Julia", ".pyx": "Cython", ".bash": "Shell",
     ".zsh": "Shell", ".psm1": "PowerShell", ".bat": "Batch", ".cmd": "Batch", ".sql": "SQL", ".asp": "ASP",

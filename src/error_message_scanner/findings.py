@@ -68,14 +68,13 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
 
     for hidden in facts.suppressions:
         add(
-            "suppressed-error", "medium", hidden.line, hidden.source, hidden.function,
-            "Any error from this call is hidden.",
-            suggestion="Check the result and report a failure, or add a comment: error-scan: ok <reason>",
+            "suppressed-error", "medium", hidden.line, hidden.source, hidden.function, hidden.problem,
+            suggestion=hidden.suggestion,
         )
 
     entries: list[tuple[MessageEntry, list[Finding]]] = []
     dropped = {(f.line, f.source): f for f in findings if f.rule == "lost-cause"}
-    generic = GENERIC_ERRORS if language in ("JavaScript", "Java") else GENERIC_EXCEPTIONS
+    generic = GENERIC_ERRORS if language in ("JavaScript", "Java", "Twig") else GENERIC_EXCEPTIONS
     for report in facts.reports:
         finding, reason, score, missing = _judge(report, add, generic)
         if not report.listed:

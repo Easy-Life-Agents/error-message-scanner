@@ -97,6 +97,8 @@ class Suppression:
     line: int
     source: str
     function: Function | None
+    problem: str = "Any error from this call is hidden."
+    suggestion: str = "Check the result and report a failure, or add a comment: error-scan: ok <reason>"
 
 
 GOOD = "good"

@@ -16,6 +16,7 @@ It only reads the code. It never runs it, changes it or sends it anywhere.
 | PHP | PSR-3 loggers, `trigger_error`, Drupal |
 | JavaScript | `console`, `alert`, promises, Express, page text set in a `catch` |
 | Java | SLF4J, Log4j, `java.util.logging`, Spring, Android `Log` and `Toast` |
+| Twig | Translated text, error boxes, `ignore missing`, JavaScript in a `<script>` |
 
 A folder needs no framework. Drupal's own calls are added when the code belongs to a Drupal module, theme or
 site.
@@ -24,13 +25,25 @@ Code in any other language is counted and named at the end, never passed over:
 
     Not checked: 135 Ruby files. This scanner does not read Ruby yet.
 
+A Twig template catches no errors, so the scanner looks at the error text in it: translated text that says something
+failed, and the text of boxes with `role="alert"` or a class such as `messages--error`. Text a template only prints,
+as with `{{ errors }}`, is written somewhere else and is listed as not judged. In a file such as `a.js.twig`, only the
+Twig is read.
+
 ## Install
 
 It needs Python 3.11 or newer.
 
     pip install git+https://github.com/Easy-Life-Agents/error-message-scanner.git
 
-### Without pip
+### With Composer
+
+    composer require --dev easy-life-agents/error-message-scanner
+    vendor/bin/error-message-scanner path/to/code
+
+The server still needs Python 3.11 or newer. Nothing else has to be installed.
+
+### Without pip or Composer
 
 The zip `error-message-scanner-<version>.zip` holds the scanner and every package it needs. Unpack it and run:
 
@@ -65,7 +78,7 @@ The report has one part for each language, with its own findings and totals:
 |---|---|
 | `silent-catch` | An error is caught and nothing is reported. |
 | `lost-cause` | A new error is raised and the one that caused it is dropped. |
-| `suppressed-error` | An error is switched off, as with `@` in PHP. |
+| `suppressed-error` | An error is switched off, as with `@` in PHP or `ignore missing` in Twig. |
 | `no-message` | A general error is raised with no message. |
 | `vague-message` | The message has at most one of the four parts below. |
 | `weak-message` | The message has two of them. |
@@ -142,6 +155,9 @@ something failed, `trigger_error`, and the messages of validation constraints.
 
 The last one builds the zip in `dist` from the last commit. `tools/packages.json` records each package file with
 its SHA-256, and a file that differs stops the build. `--lock` records them again after a version is changed.
+
+`python tools/build_zip.py --composer FOLDER` puts the same files, and those in `tools/composer`, into a checkout of the
+Composer package's repository.
 
 ## Licence
 

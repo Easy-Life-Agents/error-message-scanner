@@ -7,7 +7,8 @@ from .java import JavaPack
 from .javascript import JavaScriptPack
 from .php import PhpPack
 from .python import PythonPack
+from .twig import TwigPack
 
-PACKS: tuple[LanguagePack, ...] = (PythonPack(), PhpPack(), JavaScriptPack(), JavaPack())
+PACKS: tuple[LanguagePack, ...] = (PythonPack(), PhpPack(), JavaScriptPack(), JavaPack(), TwigPack())
 
 BY_EXTENSION = {extension: pack for pack in PACKS for extension in pack.extensions}

@@ -1,6 +1,8 @@
 """Builds the zip that runs without pip: the scanner and the packages it needs, for several systems.
 
     python tools/build_zip.py --lock    choose the package files on PyPI and record them in packages.json
+    python tools/build_zip.py --composer FOLDER
+                                        fill a checkout of the Composer package's repository
     python tools/build_zip.py           build dist/error-message-scanner-<version>.zip from the last commit
 
 Each package file is checked against the SHA-256 recorded in packages.json.
@@ -117,9 +119,9 @@ def packages() -> dict[str, bytes]:
     return files
 
 
-def committed() -> dict[str, bytes]:
+def committed(*paths: str) -> dict[str, bytes]:
     """The scanner's own files as last committed, so that no unfinished edit is shipped."""
-    asked = ["git", "-C", str(ROOT), "archive", "--format=tar", "HEAD", *SHIPPED]
+    asked = ["git", "-C", str(ROOT), "archive", "--format=tar", "HEAD", *paths]
     done = subprocess.run(asked, capture_output=True, check=False)  # noqa: S603
     if done.returncode:
         raise BuildError(f"Could not read the last commit: {done.stderr.decode('utf-8', 'replace').strip()}")
@@ -128,7 +130,7 @@ def committed() -> dict[str, bytes]:
 
 
 def build() -> Path:
-    files = committed()
+    files = committed(*SHIPPED)
     version = re.search(rb'__version__ = "([^"]+)"', files["src/error_message_scanner/__init__.py"]).group(1).decode()
     files |= packages()
     target = ROOT / "dist" / f"{NAME}-{version}.zip"
@@ -143,12 +145,45 @@ def build() -> Path:
     return target
 
 
+def fill_composer(folder: Path) -> None:
+    """Makes the package's repository hold exactly this version. Its own Git history is left alone."""
+    if not (folder / ".git").exists():
+        raise BuildError(f"{folder} is not a Git checkout. Clone the package's repository there first.")
+    if git(folder, "status", "--porcelain"):
+        raise BuildError(f"{folder} has changes that are not committed. Commit them or put them away first.")
+    files = committed("LICENSE", "src") | packages()
+    own = "tools/composer/"
+    files |= {path.removeprefix(own): data for path, data in committed(own.rstrip("/")).items()}
+    for tracked in filter(None, git(folder, "ls-files", "-z").split("\0")):
+        if tracked not in files:
+            (folder / tracked).unlink()
+    for path, data in files.items():
+        target = folder / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        target.chmod(0o755 if path.startswith("bin/") else 0o644)
+    size = sum(map(len, files.values()))
+    print(f"Put {len(files)} files, {size:,} bytes, in {folder}. Nothing is committed there yet.")
+
+
+def git(folder: Path, *asked: str) -> str:
+    done = subprocess.run(["git", "-C", str(folder), *asked], capture_output=True, text=True, check=False)  # noqa: S603, S607
+    if done.returncode:
+        raise BuildError(f"Git could not run {asked[0]} in {folder}: {done.stderr.strip()}")
+    return done.stdout
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--lock", action="store_true", help="record the package files to use, from PyPI")
+    parser.add_argument("--composer", metavar="FOLDER", type=Path, help="fill this checkout of the Composer package")
+    options = parser.parse_args()
     try:
-        if parser.parse_args().lock:
+        if options.lock:
             lock()
+            return 0
+        if options.composer:
+            fill_composer(options.composer)
             return 0
         target = build()
     except BuildError as error:
