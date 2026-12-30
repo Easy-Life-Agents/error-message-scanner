@@ -174,6 +174,6 @@ def test_twig_is_read_in_a_folder_and_has_its_own_totals(tmp_path):
     ],
 )
 def test_odd_templates_are_read_quickly(code):
-    started = time.monotonic()
+    started = time.process_time()
     twig(code)
-    assert time.monotonic() - started < 5
+    assert time.process_time() - started < 5

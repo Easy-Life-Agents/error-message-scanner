@@ -198,9 +198,9 @@ def test_a_null_check_that_names_the_value_is_not_vague():
     ],
 )
 def test_odd_files_are_read_quickly(path, code):
-    started = time.monotonic()
+    started = time.process_time()
     scan_source(path, code.encode())
-    assert time.monotonic() - started < 10
+    assert time.process_time() - started < 10
 
 
 def test_code_nested_too_deep_to_judge_is_said_to_be_partly_read():
