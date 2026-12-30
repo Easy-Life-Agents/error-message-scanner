@@ -34,7 +34,9 @@ It needs Python 3.11 or newer.
 
 The zip `error-message-scanner-<version>.zip` holds the scanner and every package it needs. Unpack it and run:
 
-    PYTHONPATH=error-message-scanner/src python3 -m error_message_scanner path/to/code
+    PYTHONPATH=/path/to/error-message-scanner/src python3 -P -m error_message_scanner path/to/code
+
+`-P` keeps Python from running code out of the folder you are in, which matters when you scan code you do not trust.
 
 It has the packages for Python 3.11 to 3.14 on Linux (x86_64 and aarch64), Alpine Linux (x86_64 only) and macOS
 (Intel and Apple silicon). On any other system the scanner says what is missing and how to install it. Add `-B`
