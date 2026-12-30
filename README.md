@@ -1,0 +1,119 @@
+# Error Message Scanner
+
+Finds errors that are hidden and error messages that are too vague to debug, in any folder of code.
+
+"Save failed" tells you very little. "Could not save invoice 412: the database is locked. Try again in a
+minute." tells you what was being done, to what, why it failed and what to do next. This program reads code and
+shows where the first kind is, and where an error is caught and never reported at all.
+
+It only reads the code. It never runs it, changes it or sends it anywhere.
+
+## Languages
+
+| Language | Also knows |
+|---|---|
+| Python | `logging`, FastAPI, Django messages |
+| PHP | PSR-3 loggers, `trigger_error`, Drupal |
+
+A folder needs no framework. Drupal's own calls are added when the code belongs to a Drupal module, theme or
+site.
+
+Code in any other language is counted and named at the end, never passed over:
+
+    Not checked: 135 JavaScript files. This scanner does not read JavaScript yet.
+
+## Install
+
+It needs Python 3.11 or newer.
+
+    pip install git+https://github.com/Trigve-Hagen/error-message-scanner.git
+
+## Use
+
+    error-message-scanner path/to/code
+
+    src/invoices.py:42  high  silent-catch
+        Every kind of error is caught here and nothing is reported.
+        Try: Log it with its cause, pass it on, or add a comment: error-scan: ok <reason>
+
+| Rule | What it means |
+|---|---|
+| `silent-catch` | An error is caught and nothing is reported. |
+| `lost-cause` | A new error is raised and the one that caused it is dropped. |
+| `suppressed-error` | An error is switched off, as with `@` in PHP. |
+| `no-message` | A general error is raised with no message. |
+| `vague-message` | The message has at most one of the four parts below. |
+| `weak-message` | The message has two of them. |
+| `raw-error-on-screen` | The text of a caught error is shown to a person as it is. |
+
+A message is scored on four parts: what was being done, which item, the cause, and what to do next. The score
+comes from fixed rules about the words. It is a guide, and it cannot tell whether a message is true.
+
+Useful options:
+
+- `--where` lists every place an error is reported.
+- `--exclude 'tests'` leaves out paths. It may be repeated.
+- `--format json` gives output for another program.
+- `--fail-on high` changes which findings give exit code 1. The default is `medium`.
+
+Folders such as `vendor`, `node_modules`, `contrib` and hidden ones are left out, and links are not followed. The
+report says how many.
+
+### When silence is meant
+
+Put the reason beside the code, or on the line above it. A reason is required.
+
+    except OSError:  # error-scan: ok the cache is optional
+
+### Start with an old code base
+
+Record what is there today, then see only what is new:
+
+    error-message-scanner . --write-baseline errors.json
+    error-message-scanner . --baseline errors.json
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Nothing at or above `--fail-on`. |
+| 1 | There are findings. |
+| 2 | The scan is not complete: a file could not be read, or none of the code is in a supported language. |
+
+`--allow-partial` accepts files whose syntax was only understood in part.
+
+## List every error message
+
+`--all-messages` lists the good messages too, so you can read everything your program can say when it fails.
+
+    error-message-scanner path/to/code --all-messages
+
+    Every error message:
+      src/ports.py
+        12  good  raise ValueError  "The port {port} is not free, choose another"
+        20  problem  raise ValueError  "Failed"
+        31  not-judged  raise ValueError  (Its text is held in a variable or made by another call.)
+    Error messages: 3 (1 good, 1 with a problem, 1 not judged)
+
+With `--format json` they are under `messages`, each with its text, place, level, who sees it, score and the
+findings about it. The exit code still depends on the findings only. A baseline hides findings, not messages.
+
+**What counts:** errors that are raised or thrown, log calls at warning or above, messages that tell a person
+something failed, `trigger_error`, and the messages of validation constraints.
+
+**What is not listed:**
+
+- notices, information, debug lines and deprecation notices
+- an error that is caught with no message, which is a finding instead
+- text that is put together elsewhere: the place is listed as `not-judged`, without the text
+- code in a language that is not supported yet, which is named at the end
+
+## Development
+
+    pip install -e '.[dev]'
+    pytest
+    ruff check .
+
+## Licence
+
+GPL-2.0-or-later. See [LICENSE](LICENSE).

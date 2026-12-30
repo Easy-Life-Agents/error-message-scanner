@@ -259,10 +259,10 @@ def test_one_failing_file_is_named_and_the_rest_are_scanned(tmp_path, monkeypatc
     (tmp_path / "b.py").write_text("raise ValueError\n")
     real = scan_module.find
 
-    def find(path, facts):
+    def find(path, facts, language):
         if path == "a.py":
             raise KeyError("odd")
-        return real(path, facts)
+        return real(path, facts, language)
 
     monkeypatch.setattr(scan_module, "find", find)
     result = scan(tmp_path)

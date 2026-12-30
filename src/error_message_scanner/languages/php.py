@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import re
+
 import tree_sitter_php
 from tree_sitter import Node
 
 from ..model import SCREEN, Function, Handler, Message
 from ..rules import CallRule, Rules
 from .base import (
+    CONSTRAINT,
     MAX_DEPTH,
     RAISED,
     RAISED_UNREAD,
@@ -89,7 +92,10 @@ class PhpPack(LanguagePack):
                 self.fill_message(child, message, state.rules)
             state.report(node, "echo", PRINTED, Arguments(shown, {}, text_of(node)), False, message)
         elif node.type == "error_suppression_expression":
-            state.suppress(node)
+            if not self._is_notice(node.named_children[-1]):
+                state.suppress(node)
+        elif node.type in ("property_element", "property_promotion_parameter"):
+            self._visit_constraint(node, state)
         elif node.type == "assignment_expression":
             left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
             if left is not None and left.type == "variable_name":
@@ -103,8 +109,37 @@ class PhpPack(LanguagePack):
         receiver, name = self._split(node)
         arguments = self._arguments(node.child_by_field_name("arguments"))
         rule = state.rules.find_call(receiver, name, arguments)
+        if self._is_notice(node):
+            return
         if rule is not None:
             state.report(node, f"{receiver}->{name}" if receiver else name, rule, arguments, False)
+
+    @staticmethod
+    def _is_notice(node: Node) -> bool:
+        """True for a notice that code will change, which PHP sends the same way as an error."""
+        if node.type != "function_call_expression":
+            return False
+        if text_of(node.child_by_field_name("function")).lstrip("\\") not in ("trigger_error", "user_error"):
+            return False
+        given = text_of(node.child_by_field_name("arguments"))
+        # `@trigger_error('...')` with no level is the usual way to say something is deprecated.
+        hidden = node.parent is not None and node.parent.type == "error_suppression_expression"
+        return bool(re.search(r"\bE_USER_(DEPRECATED|NOTICE)\b", given)) or (
+            hidden and not re.search(r"\bE_USER_(ERROR|WARNING)\b", given)
+        )
+
+    def _visit_constraint(self, node: Node, state: State) -> None:
+        """A validation constraint keeps its messages as properties of its class."""
+        name, value = node.child_by_field_name("name"), node.child_by_field_name("default_value")
+        if value is None or not text_of(name).lower().endswith("message"):
+            return
+        owner = node.parent
+        while owner is not None and owner.type != "class_declaration":
+            owner = owner.parent
+        base = next((c for c in owner.named_children if c.type == "base_clause"), None) if owner else None
+        if base is not None and text_of(base).endswith("Constraint"):
+            call = f"{text_of(owner.child_by_field_name('name'))}::{text_of(name)}"
+            state.report(node, call, CONSTRAINT, Arguments([value], {}, text_of(value)), False)
 
     def _visit_throw(self, node: Node, state: State) -> None:
         state.note_raise()

@@ -20,7 +20,7 @@ IDLE = {"pass_statement", "continue_statement", "comment"}
 
 class PythonPack(LanguagePack):
     name = "Python"
-    extensions = (".py", ".pyw")
+    extensions = (".py", ".pyw", ".pyi")
     rule_pack = "python"
     function_types = frozenset({"function_definition"})
     handler_type = "except_clause"

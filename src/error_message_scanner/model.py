@@ -83,6 +83,9 @@ class Report:
     function: Function | None
     handler: Handler | None
     scored: bool = True
+    # An error message, even when its text cannot be judged. False for notices and debug lines.
+    listed: bool = True
+    level: str | None = None
 
 
 @dataclass
@@ -92,6 +95,32 @@ class Suppression:
     line: int
     source: str
     function: Function | None
+
+
+GOOD = "good"
+PROBLEM = "problem"
+NOT_JUDGED = "not-judged"
+
+
+@dataclass
+class MessageEntry:
+    """One error message, good or not. `text` is None when the code builds it from a variable."""
+
+    text: str | None
+    source: str
+    language: str
+    path: str
+    line: int
+    function: str
+    call: str
+    level: str | None
+    goes_to: str
+    status: str
+    reason: str | None = None
+    score: int | None = None
+    missing: list[str] = field(default_factory=list)
+    findings: list[str] = field(default_factory=list)
+    fingerprint: str = ""
 
 
 @dataclass

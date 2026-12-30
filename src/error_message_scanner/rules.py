@@ -22,7 +22,7 @@ class CallRule:
     empty string means the call must have none. `requires` is a pattern the
     remaining arguments must match: those after the message, so its own words
     never count. `text_only` leaves out a call given no text, such as an exit
-    with a number.
+    with a number. `listed` says whether the call is an error message at all.
     """
 
     names: frozenset[str]
@@ -35,6 +35,7 @@ class CallRule:
     has_cause: bool = False
     scored: bool = True
     text_only: bool = False
+    listed: bool = True
 
     def matches(self, receiver: str, name: str, arguments: ArgumentsAfter) -> bool:
         if name not in self.names:
@@ -74,6 +75,7 @@ def _call_rule(entry: dict) -> CallRule:
         has_cause=entry.get("has_cause", False),
         scored=entry.get("scored", True),
         text_only=entry.get("text_only", False),
+        listed=entry.get("listed", entry.get("scored", True)),
     )
 
 

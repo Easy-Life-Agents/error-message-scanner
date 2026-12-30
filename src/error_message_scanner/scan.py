@@ -12,10 +12,9 @@ from functools import cache
 from pathlib import Path
 
 from .findings import find
-from .languages import BY_EXTENSION
-from .model import Finding
+from .languages import BY_EXTENSION, PACKS
+from .model import NOT_JUDGED, Finding, MessageEntry
 from .rules import load_rules
-from .scoring import can_judge
 
 SKIPPED_FOLDERS = {
     "venv", "env", "node_modules", "vendor", "bower_components", "__pycache__",
@@ -33,8 +32,19 @@ UNCHECKED = {
     ".zsh": "Shell", ".psm1": "PowerShell", ".bat": "Batch", ".cmd": "Batch", ".sql": "SQL", ".asp": "ASP",
     ".aspx": "ASP.NET", ".cshtml": "Razor", ".jsp": "JSP", ".cfm": "ColdFusion",
 }
+UNKNOWN = "unknown"
+# Programs named on the first line of a script.
+INTERPRETERS = {
+    "sh": "Shell", "bash": "Shell", "zsh": "Shell", "dash": "Shell", "ksh": "Shell", "node": "JavaScript",
+    "deno": "TypeScript", "ruby": "Ruby", "perl": "Perl", "pwsh": "PowerShell", "lua": "Lua", "groovy": "Groovy",
+    "Rscript": "R", "julia": "Julia", "python": "Python", "pypy": "Python", "php": "PHP",
+}
+EXAMPLES = 5
 MAX_BYTES = 2_000_000
 PARALLEL_FROM = 200
+
+# The file, the path to show, its platforms, its language, and whether to keep its messages.
+Job = tuple[str, str, tuple[str, ...], str, bool]
 
 
 @dataclass
@@ -52,6 +62,7 @@ class FileResult:
     findings: list[Finding] = field(default_factory=list)
     places: list[Place] = field(default_factory=list)
     handlers: int = 0
+    messages: list[MessageEntry] = field(default_factory=list)
     not_judged: int = 0
     partly_read: bool = False
     problem: str = ""
@@ -64,12 +75,28 @@ class ScanResult:
     languages: Counter = field(default_factory=Counter)
     frameworks: list[str] = field(default_factory=list)
     handlers: int = 0
+    messages: list[MessageEntry] = field(default_factory=list)
     not_judged: int = 0
     unchecked: Counter = field(default_factory=Counter)
+    unchecked_examples: dict[str, list[str]] = field(default_factory=dict)
     partly_read: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     skipped_folders: list[str] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
+
+    def skip(self, language: str, path: str) -> None:
+        self.unchecked[language] += 1
+        examples = self.unchecked_examples.setdefault(language, [])
+        if len(examples) < EXAMPLES:
+            examples.append(path)
+
+    @property
+    def nothing_read(self) -> bool:
+        """True when there is code here and none of it could be read."""
+        return bool(self.unchecked) and not self.languages
+
+
+BY_NAME = {pack.name: pack for pack in PACKS}
 
 
 @cache
@@ -77,28 +104,53 @@ def _rules(names: tuple[str, ...]):
     return load_rules(list(names))
 
 
-def scan_source(path: str, source: bytes, frameworks: tuple[str, ...] = ()) -> FileResult:
-    pack = BY_EXTENSION[Path(path).suffix.lower()]
+def language_of(file: Path) -> str | None:
+    """The language of a file, from its extension or its first line. None when it is not code."""
+    suffix = file.suffix.lower()
+    if suffix in BY_EXTENSION:
+        return BY_EXTENSION[suffix].name
+    if suffix in UNCHECKED:
+        return UNCHECKED[suffix]
+    with file.open("rb") as opened:
+        first = opened.read(200).split(b"\n")[0].decode("utf-8", "replace")
+    if first.startswith("<?php"):
+        return "PHP"
+    if not first.startswith("#!"):
+        return None
+    words = [w.rsplit("/", 1)[-1] for w in first[2:].split() if not w.startswith("-") and "=" not in w]
+    program = next((w for w in words if w != "env"), "")
+    return INTERPRETERS.get(program.rstrip("0123456789."), UNKNOWN)
+
+
+def scan_source(
+    path: str, source: bytes, frameworks: tuple[str, ...] = (), language: str | None = None
+) -> FileResult:
+    pack = BY_NAME[language] if language else BY_EXTENSION[Path(path).suffix.lower()]
     # Framework packs so far belong to PHP.
     extra = frameworks if pack.rule_pack == "php" else ()
     facts = pack.read(source, _rules((*extra, pack.rule_pack)))
+    findings, messages = find(path, facts, pack.name)
     return FileResult(
         path=path,
         language=pack.name,
-        findings=find(path, facts),
+        findings=findings,
+        messages=messages,
         places=[Place(path, r.line, r.call, r.goes_to) for r in facts.reports],
         handlers=len(facts.handlers),
-        not_judged=sum(1 for r in facts.reports if r.scored and r.message is not None and not can_judge(r)),
+        not_judged=sum(m.status == NOT_JUDGED for m in messages),
         partly_read=facts.has_syntax_errors,
     )
 
 
-def _scan_file(job: tuple[str, str, tuple[str, ...]]) -> FileResult:
-    full, shown, frameworks = job
+def _scan_file(job: Job) -> FileResult:
+    full, shown, frameworks, language, keep_messages = job
     try:
         if os.path.getsize(full) > MAX_BYTES:
             return FileResult(shown, problem=f"{shown}: larger than {MAX_BYTES:,} bytes")
-        return scan_source(shown, Path(full).read_bytes(), frameworks)
+        result = scan_source(shown, Path(full).read_bytes(), frameworks, language)
+        if not keep_messages:
+            result.messages = []
+        return result
     except OSError as error:
         return FileResult(shown, problem=f"{shown}: could not be read ({error.strerror})")
     except Exception as error:  # noqa: BLE001 - one odd file must not end the scan, and it is named
@@ -135,10 +187,12 @@ def _inside_drupal(path: Path) -> bool:
     return False
 
 
-def scan(root: Path, exclude: list[str] | None = None, jobs: int | None = None) -> ScanResult:
+def scan(
+    root: Path, exclude: list[str] | None = None, jobs: int | None = None, all_messages: bool = False
+) -> ScanResult:
     """Scans a folder or one file. The code scanned is read and never run."""
     result = ScanResult()
-    work: list[tuple[str, str, tuple[str, ...]]] = []
+    work: list[Job] = []
     exclude = exclude or []
 
     def left_out(shown: str) -> bool:
@@ -152,12 +206,22 @@ def scan(root: Path, exclude: list[str] | None = None, jobs: int | None = None) 
     def cannot_open(error: OSError) -> None:
         result.problems.append(f"{error.filename}: could not be opened ({error.strerror})")
 
+    def take(file: Path, shown: str, drupal: bool) -> None:
+        try:
+            language = language_of(file)
+        except OSError as error:
+            result.problems.append(f"{shown}: could not be read ({error.strerror})")
+            return
+        if language in BY_NAME:
+            work.append((str(file), shown, ("drupal",) if drupal else (), language, all_messages))
+        elif language is not None:
+            result.skip(language, shown)
+
     if root.is_file():
         drupal = _inside_drupal(root)
-        if root.suffix.lower() in BY_EXTENSION:
-            work.append((str(root), root.name, ("drupal",) if drupal else ()))
-        else:
-            result.unchecked[UNCHECKED.get(root.suffix.lower(), root.suffix or root.name)] += 1
+        take(root, root.name, drupal)
+        if not work and not result.unchecked and not result.problems:
+            result.skip(UNKNOWN, root.name)
     else:
         drupal_roots: set[Path] = {root} if _inside_drupal(root) else set()
         for folder, folders, names in os.walk(root, onerror=cannot_open):
@@ -187,12 +251,9 @@ def scan(root: Path, exclude: list[str] | None = None, jobs: int | None = None) 
                     continue
                 if not full.is_file():
                     continue
-                if suffix in BY_EXTENSION:
-                    work.append((str(full), shown, ("drupal",) if here in drupal_roots else ()))
-                elif suffix in UNCHECKED:
-                    result.unchecked[UNCHECKED[suffix]] += 1
+                take(full, shown, here in drupal_roots)
 
-    if any(frameworks for _, _, frameworks in work):
+    if any(job[2] for job in work):
         result.frameworks.append("Drupal")
     workers = jobs or min(4, os.cpu_count() or 1)
     if workers > 1 and len(work) >= PARALLEL_FROM:
@@ -208,6 +269,7 @@ def scan(root: Path, exclude: list[str] | None = None, jobs: int | None = None) 
         result.findings += file.findings
         result.places += file.places
         result.handlers += file.handlers
+        result.messages += file.messages
         result.not_judged += file.not_judged
         if file.partly_read:
             result.partly_read.append(file.path)

@@ -8,8 +8,8 @@
     {"names": ["form_set_error"], "receiver": "", "goes_to": "screen", "message": 1, "keyword": "message"},
     {"names": ["drupal_set_message"], "receiver": "", "requires": "(?i)error|warning", "goes_to": "screen", "keyword": "message"},
     {"names": ["watchdog"], "receiver": "", "goes_to": "log", "message": 1},
-    {"names": ["watchdog_exception"], "receiver": "", "goes_to": "log", "message": 2, "has_cause": true, "scored": false},
-    {"names": ["logException"], "receiver": "(^|\\\\)Error$", "goes_to": "log", "message": 2, "has_cause": true, "scored": false}
+    {"names": ["watchdog_exception"], "receiver": "", "goes_to": "log", "message": 2, "has_cause": true, "scored": false, "listed": true},
+    {"names": ["logException"], "receiver": "(^|\\\\)Error$", "goes_to": "log", "message": 2, "has_cause": true, "scored": false, "listed": true}
   ],
   "wrappers": {"t": 0, "TranslatableMarkup": 0, "FormattableMarkup": 0, "formatPlural": 1}
 }

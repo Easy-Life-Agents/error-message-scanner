@@ -4,6 +4,7 @@
     {"names": ["notice", "info", "debug", "log"], "receiver": "((^|[^A-Za-z])([Ll]og|LOG)|[a-z0-9]Log|(?i:(?<!b)logger|(?<!b)logging))(\\(.*\\))?$", "goes_to": "log", "scored": false, "keyword": "message"},
     {"names": ["error_log"], "receiver": "", "goes_to": "log", "keyword": "message"},
     {"names": ["trigger_error", "user_error"], "receiver": "", "goes_to": "log", "keyword": "message"},
+    {"names": ["addViolation", "buildViolation", "addViolationAt"], "receiver": "(?i)context(\\(\\))?$", "goes_to": "screen", "keyword": "message"},
     {"names": ["syslog"], "receiver": "", "goes_to": "log", "message": 1, "keyword": "message"},
     {"names": ["die", "exit"], "receiver": "", "goes_to": "screen", "text_only": true}
   ],

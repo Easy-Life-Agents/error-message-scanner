@@ -6,8 +6,11 @@ import json
 from collections import Counter
 from dataclasses import asdict
 
-from .model import CALLER, CONSOLE, LOG, SCREEN, SEVERITIES, Finding
-from .scan import ScanResult
+from .model import CALLER, CONSOLE, GOOD, LOG, NOT_JUDGED, PROBLEM, SCREEN, SEVERITIES, Finding, MessageEntry
+from .scan import UNKNOWN, ScanResult
+
+# Raised when a key changes its name or meaning, so a program reading this can tell.
+FORMAT_VERSION = 1
 
 PLACES = {
     SCREEN: "a person sees it",
@@ -25,7 +28,7 @@ def _clean(text: str, limit: int = 160) -> str:
 
 
 def as_text(
-    result: ScanResult, findings: list[Finding], known: int, limit: int, where: bool
+    result: ScanResult, findings: list[Finding], known: int, limit: int, where: bool, all_messages: bool = False
 ) -> str:
     lines: list[str] = []
     order = {name: -i for i, name in enumerate(SEVERITIES)}
@@ -44,6 +47,9 @@ def as_text(
         lines += [f"    {_clean(p.path)}:{p.line}  {PLACES[p.goes_to]}  {_clean(p.call, 80)}" for p in result.places]
         lines.append("")
 
+    if all_messages:
+        lines += _message_list(result.messages)
+
     checked = ", ".join(f"{name} {count}" for name, count in result.languages.most_common()) or "none"
     lines.append(f"Files checked: {checked}")
     if result.frameworks:
@@ -57,10 +63,7 @@ def as_text(
     if known:
         lines.append(f"Already in the baseline, not shown: {known}")
     if result.not_judged:
-        lines.append(f"Messages not judged, because the text is held in a variable: {result.not_judged}")
-    if result.unchecked:
-        names = ", ".join(f"{_clean(name)} {count}" for name, count in result.unchecked.most_common())
-        lines.append(f"NOT CHECKED, no language pack: {names}")
+        lines.append(f"Messages not judged: {result.not_judged}")
     if result.partly_read:
         lines.append(f"Read only in part, the syntax was not understood: {len(result.partly_read)}")
         lines += [f"    {_clean(path)}" for path in result.partly_read[:10]]
@@ -70,15 +73,47 @@ def as_text(
         lines.append(f"NOT CHECKED, links are not followed: {len(result.links)}")
         lines += [f"    {_clean(path)}" for path in result.links[:10]]
     lines += [f"NOT CHECKED: {_clean(problem)}" for problem in result.problems]
+    lines += [_not_read(name, count) for name, count in result.unchecked.most_common()]
     return "\n".join(lines) + "\n"
 
 
-def as_json(result: ScanResult, findings: list[Finding], known: int) -> str:
+def _not_read(language: str, count: int) -> str:
+    files = "file" if count == 1 else "files"
+    if language == UNKNOWN:
+        return f"Not checked: {count} {files} in a language this scanner does not know."
+    return f"Not checked: {count} {language} {files}. This scanner does not read {language} yet."
+
+
+def _message_list(messages: list[MessageEntry]) -> list[str]:
+    lines = ["Every error message:"]
+    path = None
+    for message in messages:
+        if message.path != path:
+            path = message.path
+            lines.append(f"  {_clean(path)}")
+        text = f'"{_clean(message.text)}"' if message.text else f"({message.reason or 'no text'})"
+        lines.append(f"    {message.line}  {message.status}  {_clean(message.call, 80)}  {text}")
+    counts = Counter(m.status for m in messages)
+    lines.append(
+        f"Error messages: {len(messages)} ({counts[GOOD]} good, {counts[PROBLEM]} with a problem, "
+        f"{counts[NOT_JUDGED]} not judged)"
+    )
+    return [*lines, ""]
+
+
+def as_json(result: ScanResult, findings: list[Finding], known: int, all_messages: bool = False) -> str:
     return json.dumps(
         {
+            "format_version": FORMAT_VERSION,
             "findings": [asdict(f) for f in findings],
             "in_baseline": known,
             "reported_at": [asdict(p) for p in result.places],
+            **({"messages": [asdict(m) for m in result.messages]} if all_messages else {}),
+            "languages": [{"name": n, "files": c} for n, c in result.languages.most_common()],
+            "languages_not_supported": [
+                {"name": n, "files": c, "examples": result.unchecked_examples[n]}
+                for n, c in result.unchecked.most_common()
+            ],
             "files_checked": dict(result.languages),
             "platforms": result.frameworks,
             "catches": result.handlers,

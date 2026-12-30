@@ -26,6 +26,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("path", type=Path, help="the folder or file to scan")
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("--where", action="store_true", help="also list every place an error is reported")
+    parser.add_argument("--all-messages", action="store_true", help="list every error message, good ones too")
     parser.add_argument("--limit", type=_count, default=50, help="findings to show as text, 0 for all (50)")
     parser.add_argument(
         "--exclude", action="append", default=[], metavar="PATTERN",
@@ -53,11 +54,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"There is nothing at {options.path}. Check the path and try again.", file=sys.stderr)
         return 2
     def unfinished(result: ScanResult) -> bool:
-        return bool(result.problems or (result.partly_read and not options.allow_partial))
+        return bool(result.problems or result.nothing_read or (result.partly_read and not options.allow_partial))
 
     try:
         known = baseline.read(options.baseline) if options.baseline else set()
-        result = scan(options.path, options.exclude)
+        result = scan(options.path, options.exclude, all_messages=options.all_messages)
         if options.write_baseline:
             baseline.write(options.write_baseline, result.findings)
             print(f"Recorded {len(result.findings)} findings in {options.write_baseline}.")
@@ -65,6 +66,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"NOT CHECKED: {problem}", file=sys.stderr)
             for path in result.partly_read:
                 print(f"Read only in part, the syntax was not understood: {path}", file=sys.stderr)
+            if result.nothing_read:
+                print("None of the code here is in a language this scanner reads.", file=sys.stderr)
             return 2 if unfinished(result) else 0
     except baseline.BaselineError as error:
         print(error, file=sys.stderr)
@@ -72,9 +75,9 @@ def main(argv: list[str] | None = None) -> int:
     new = [f for f in result.findings if f.fingerprint not in known]
     hidden = len(result.findings) - len(new)
     if options.format == "json":
-        text = output.as_json(result, new, hidden)
+        text = output.as_json(result, new, hidden, options.all_messages)
     else:
-        text = output.as_text(result, new, hidden, options.limit, options.where)
+        text = output.as_text(result, new, hidden, options.limit, options.where, options.all_messages)
     try:
         sys.stdout.write(text)
         sys.stdout.flush()

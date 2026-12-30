@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from tree_sitter import Language, Node, Parser
 
-from ..model import CALLER, LOG, FileFacts, Function, Handler, Message, Report, Suppression
+from ..model import CALLER, LOG, SCREEN, FileFacts, Function, Handler, Message, Report, Suppression
 from ..rules import CallRule, Rules
 
 ACCEPT = re.compile(r"error-scan:\s*ok\b[\s:-]*(.*)", re.IGNORECASE)
@@ -27,6 +27,31 @@ def text_of(node: Node | None) -> str:
 CONSTANT = re.compile(
     r"-?[\d._]+|\\?[A-Z][A-Z0-9_]+|(?i:true|false|null|none)|'[^']*'|\"[^\"]*\"", re.DOTALL
 )
+
+
+# How bad a call says the error is: by its own name, or by a constant handed to it.
+NAMED_LEVELS = {
+    "emergency": "emergency", "alert": "alert", "critical": "critical", "fatal": "critical", "error": "error",
+    "exception": "error", "warning": "warning", "warn": "warning", "addError": "error", "addWarning": "warning",
+    "setError": "error", "setErrorByName": "error", "form_set_error": "error", "logException": "error",
+    "watchdog_exception": "error",
+}
+GIVEN_LEVEL = re.compile(
+    r"\b(?:E_USER_|WATCHDOG_|LOG_|TYPE_)(EMERGENCY|EMERG|ALERT|CRITICAL|CRIT|ERROR|ERR|WARNING)\b|"
+    r"^['\"](error|warning)['\"]$"
+)
+SHORT_LEVELS = {"emerg": "emergency", "crit": "critical", "err": "error"}
+
+
+def level_of(name: str, arguments: Arguments) -> str | None:
+    if name in NAMED_LEVELS:
+        return NAMED_LEVELS[name]
+    for node in (*arguments.positional, *arguments.named.values()):
+        found = GIVEN_LEVEL.search(text_of(node)) if node.end_byte - node.start_byte < 100 else None
+        if found:
+            level = (found.group(1) or found.group(2)).lower()
+            return SHORT_LEVELS.get(level, level)
+    return None
 
 
 def receiver_of(node: Node | None) -> str:
@@ -211,7 +236,8 @@ class State:
             return
         report = Report(
             line_of(node), text_of(node), call, rule.goes_to, message, cause,
-            self.function, self.handler, rule.scored,
+            self.function, self.handler, rule.scored, rule.listed,
+            None if rule.goes_to == CALLER else level_of(re.split(r"->|\.", call)[-1], arguments),
         )
         self.facts.reports.append(report)
         if self.handler is not None:
@@ -223,3 +249,4 @@ class State:
 
 RAISED = CallRule(names=frozenset(), goes_to=CALLER, keyword="message")
 RAISED_UNREAD = CallRule(names=frozenset(), goes_to=CALLER, message=None, scored=False)
+CONSTRAINT = CallRule(names=frozenset(), goes_to=SCREEN)
