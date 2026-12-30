@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import __version__, baseline, output
 from .model import SEVERITIES
-from .scan import scan
+from .scan import ScanResult, scan
 
 
 def _count(text: str) -> int:
@@ -36,6 +36,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fail-on", choices=(*SEVERITIES, "never"), default="medium", help="exit with 1 from here up (medium)"
     )
+    parser.add_argument(
+        "--allow-partial", action="store_true", help="do not exit with 2 for files whose syntax was not understood"
+    )
     parser.add_argument("--version", action="version", version=__version__)
     return parser
 
@@ -49,6 +52,9 @@ def main(argv: list[str] | None = None) -> int:
     if not options.path.exists():
         print(f"There is nothing at {options.path}. Check the path and try again.", file=sys.stderr)
         return 2
+    def unfinished(result: ScanResult) -> bool:
+        return bool(result.problems or (result.partly_read and not options.allow_partial))
+
     try:
         known = baseline.read(options.baseline) if options.baseline else set()
         result = scan(options.path, options.exclude)
@@ -57,7 +63,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Recorded {len(result.findings)} findings in {options.write_baseline}.")
             for problem in result.problems:
                 print(f"NOT CHECKED: {problem}", file=sys.stderr)
-            return 2 if result.problems else 0
+            for path in result.partly_read:
+                print(f"Read only in part, the syntax was not understood: {path}", file=sys.stderr)
+            return 2 if unfinished(result) else 0
     except baseline.BaselineError as error:
         print(error, file=sys.stderr)
         return 2
@@ -72,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.flush()
     except BrokenPipeError:  # error-scan: ok the reader, such as head, closed the pipe on purpose
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-    if result.problems:
+    if unfinished(result):
         return 2
     if options.fail_on == "never":
         return 0

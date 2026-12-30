@@ -6,6 +6,11 @@ import json
 import re
 from dataclasses import dataclass, field
 from importlib import resources
+from typing import Protocol
+
+
+class ArgumentsAfter(Protocol):
+    def after(self, position: int) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -15,8 +20,9 @@ class CallRule:
     `message` is the position of the message argument and `keyword` its name.
     `receiver` is a pattern the object or class before the name must match; an
     empty string means the call must have none. `requires` is a pattern the
-    remaining arguments must match. `text_only` leaves out a call given no text,
-    such as an exit with a number.
+    remaining arguments must match: those after the message, so its own words
+    never count. `text_only` leaves out a call given no text, such as an exit
+    with a number.
     """
 
     names: frozenset[str]
@@ -30,23 +36,24 @@ class CallRule:
     scored: bool = True
     text_only: bool = False
 
-    def matches(self, receiver: str, name: str, arguments: str) -> bool:
+    def matches(self, receiver: str, name: str, arguments: ArgumentsAfter) -> bool:
         if name not in self.names:
             return False
         if self.no_receiver and receiver:
             return False
         if self.receiver is not None and not self.receiver.search(receiver):
             return False
-        return self.requires is None or bool(self.requires.search(arguments))
+        return self.requires is None or bool(self.requires.search(arguments.after(self.message or 0)))
 
 
 @dataclass
 class Rules:
     calls: list[CallRule] = field(default_factory=list)
     exceptions: list[CallRule] = field(default_factory=list)
-    wrappers: set[str] = field(default_factory=set)
+    # Calls that return their text, with the position of that text.
+    wrappers: dict[str, int] = field(default_factory=dict)
 
-    def find_call(self, receiver: str, name: str, arguments: str) -> CallRule | None:
+    def find_call(self, receiver: str, name: str, arguments: ArgumentsAfter) -> CallRule | None:
         return next((r for r in self.calls if r.matches(receiver, name, arguments)), None)
 
     def find_exception(self, name: str) -> CallRule | None:
@@ -78,5 +85,5 @@ def load_rules(names: list[str]) -> Rules:
         data = json.loads(text)
         rules.calls += [_call_rule(entry) for entry in data.get("calls", [])]
         rules.exceptions += [_call_rule(entry) for entry in data.get("exceptions", [])]
-        rules.wrappers |= set(data.get("wrappers", []))
+        rules.wrappers |= data.get("wrappers", {})
     return rules

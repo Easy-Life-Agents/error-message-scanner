@@ -56,7 +56,11 @@ class Handler:
     raises: bool = False
     uses_error: bool = False
     reports: list[Report] = field(default_factory=list)
-    unchained_lines: list[int] = field(default_factory=list)
+    # Where a new error is raised without this one: the line and its source.
+    unchained: list[tuple[int, str]] = field(default_factory=list)
+    # The line of the first statement in the body, 0 when there is none.
+    first_statement: int = 0
+    accepted: bool = False
     parent: Handler | None = None
 
     def chain(self):
@@ -95,7 +99,8 @@ class FileFacts:
     handlers: list[Handler] = field(default_factory=list)
     reports: list[Report] = field(default_factory=list)
     suppressions: list[Suppression] = field(default_factory=list)
-    accepted: dict[int, str] = field(default_factory=dict)
+    # Lines that a comment giving a reason covers.
+    accepted: set[int] = field(default_factory=set)
     has_syntax_errors: bool = False
 
 

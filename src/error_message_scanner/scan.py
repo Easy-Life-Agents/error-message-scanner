@@ -26,7 +26,12 @@ UNCHECKED = {
     ".js": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript", ".jsx": "JavaScript", ".ts": "TypeScript",
     ".tsx": "TypeScript", ".vue": "Vue", ".java": "Java", ".kt": "Kotlin", ".cs": "C#", ".go": "Go",
     ".rb": "Ruby", ".rs": "Rust", ".swift": "Swift", ".c": "C", ".h": "C", ".cc": "C++", ".cpp": "C++",
-    ".hpp": "C++", ".scala": "Scala", ".pl": "Perl", ".sh": "Shell", ".ps1": "PowerShell",
+    ".hpp": "C++", ".scala": "Scala", ".pl": "Perl", ".sh": "Shell", ".ps1": "PowerShell", ".html": "HTML",
+    ".htm": "HTML", ".twig": "Twig", ".svelte": "Svelte", ".dart": "Dart", ".lua": "Lua", ".groovy": "Groovy",
+    ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".clj": "Clojure", ".fs": "F#", ".vb": "Visual Basic",
+    ".m": "Objective-C", ".mm": "Objective-C", ".r": "R", ".jl": "Julia", ".pyx": "Cython", ".bash": "Shell",
+    ".zsh": "Shell", ".psm1": "PowerShell", ".bat": "Batch", ".cmd": "Batch", ".sql": "SQL", ".asp": "ASP",
+    ".aspx": "ASP.NET", ".cshtml": "Razor", ".jsp": "JSP", ".cfm": "ColdFusion",
 }
 MAX_BYTES = 2_000_000
 PARALLEL_FROM = 200
@@ -64,6 +69,7 @@ class ScanResult:
     partly_read: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     skipped_folders: list[str] = field(default_factory=list)
+    links: list[str] = field(default_factory=list)
 
 
 @cache
@@ -118,6 +124,17 @@ def _is_drupal(folder: Path, names: list[str]) -> bool:
     )
 
 
+def _inside_drupal(path: Path) -> bool:
+    """True when a folder above `path` holds Drupal code."""
+    for folder in path.resolve().parents:
+        try:
+            if _is_drupal(folder, os.listdir(folder)):
+                return True
+        except OSError:  # error-scan: ok a parent that cannot be listed gives no clue either way
+            continue
+    return False
+
+
 def scan(root: Path, exclude: list[str] | None = None, jobs: int | None = None) -> ScanResult:
     """Scans a folder or one file. The code scanned is read and never run."""
     result = ScanResult()
@@ -125,29 +142,35 @@ def scan(root: Path, exclude: list[str] | None = None, jobs: int | None = None) 
     exclude = exclude or []
 
     def left_out(shown: str) -> bool:
-        return any(fnmatch.fnmatch(shown, p) or fnmatch.fnmatch(shown, p.rstrip("/") + "/*") for p in exclude)
+        # The slash lets `*/name` match at the top of the folder too.
+        return any(
+            fnmatch.fnmatch(name, pattern)
+            for p in exclude
+            for name, pattern in ((shown, p), (f"/{shown}", p), (shown, p.rstrip("/") + "/*"))
+        )
 
     def cannot_open(error: OSError) -> None:
         result.problems.append(f"{error.filename}: could not be opened ({error.strerror})")
 
     if root.is_file():
-        near = [p for p in root.resolve().parents if p.is_dir()][:4]
-        drupal = any(_is_drupal(p, os.listdir(p)) for p in near if os.access(p, os.R_OK))
+        drupal = _inside_drupal(root)
         if root.suffix.lower() in BY_EXTENSION:
             work.append((str(root), root.name, ("drupal",) if drupal else ()))
         else:
             result.unchecked[UNCHECKED.get(root.suffix.lower(), root.suffix or root.name)] += 1
     else:
-        drupal_roots: set[Path] = set()
+        drupal_roots: set[Path] = {root} if _inside_drupal(root) else set()
         for folder, folders, names in os.walk(root, onerror=cannot_open):
             here = Path(folder)
-            if here.parent in drupal_roots or _is_drupal(here, names):
+            if here in drupal_roots or here.parent in drupal_roots or _is_drupal(here, names):
                 drupal_roots.add(here)
             kept = []
             for name in sorted(folders):
                 shown = (here / name).relative_to(root).as_posix()
                 core = name == "core" and (here / name / "lib" / "Drupal.php").is_file()
-                if name.startswith(".") or name in SKIPPED_FOLDERS or core or left_out(shown):
+                if (here / name).is_symlink():
+                    result.links.append(shown)
+                elif name.startswith(".") or name in SKIPPED_FOLDERS or core or left_out(shown):
                     result.skipped_folders.append(shown)
                 else:
                     kept.append(name)
@@ -156,7 +179,13 @@ def scan(root: Path, exclude: list[str] | None = None, jobs: int | None = None) 
                 full = here / name
                 shown = full.relative_to(root).as_posix()
                 suffix = full.suffix.lower()
-                if full.is_symlink() or not full.is_file() or left_out(shown):
+                if left_out(shown):
+                    continue
+                if full.is_symlink():
+                    if suffix in BY_EXTENSION or suffix in UNCHECKED:
+                        result.links.append(shown)
+                    continue
+                if not full.is_file():
                     continue
                 if suffix in BY_EXTENSION:
                     work.append((str(full), shown, ("drupal",) if here in drupal_roots else ()))

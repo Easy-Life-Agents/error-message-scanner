@@ -17,11 +17,6 @@ def _is_silent(handler: Handler) -> bool:
     return handler.empty or handler.broad
 
 
-def _accepted(facts: FileFacts, line: int, last: int) -> bool:
-    """True when a comment on, just above or inside these lines gives a reason."""
-    return any(facts.accepted.get(n) for n in range(line - 1, last + 1))
-
-
 def _last_line(line: int, source: str) -> int:
     return line + source.count("\n")
 
@@ -32,28 +27,32 @@ def find(path: str, facts: FileFacts) -> list[Finding]:
     def add(
         rule: str, severity: str, line: int, source: str, function: Function | None, problem: str, **more
     ) -> None:
-        if not _accepted(facts, line, _last_line(line, source)):
+        # A catch has been asked about already. A reason inside it may be for one line only.
+        if rule == "silent-catch" or facts.accepted.isdisjoint(range(line, _last_line(line, source) + 1)):
             name = function.name if function else ""
             findings.append(Finding(rule, severity, path, line, name, source, problem, **more))
 
     for handler in facts.handlers:
         where = (handler.line, handler.source, handler.function)
         if _is_silent(handler):
+            if handler.accepted or handler.line in facts.accepted:
+                continue
             caught = "Every kind of error is" if handler.broad else "This error is"
             add(
                 "silent-catch", "high" if handler.broad else "medium", *where,
                 f"{caught} caught here and nothing is reported.",
                 suggestion="Log it with its cause, pass it on, or add a comment: error-scan: ok <reason>",
             )
-        elif handler.unchained_lines and not any(r.has_cause for r in handler.reports):
-            add(
-                "lost-cause",
-                # Python only drops the cause when told to with `from None`.
-                "medium" if path.endswith((".py", ".pyw")) else "high",
-                handler.unchained_lines[0], handler.source.split("\n")[0], handler.function,
-                "A new error is raised here and the one that caused it is dropped.",
-                suggestion="Pass the caught error along as the cause of the new one.",
-            )
+        elif not any(r.has_cause for r in handler.reports):
+            for line, source in handler.unchained:
+                add(
+                    "lost-cause",
+                    # Python only drops the cause when told to with `from None`.
+                    "medium" if path.endswith((".py", ".pyw")) else "high",
+                    line, source, handler.function,
+                    "A new error is raised here and the one that caused it is dropped.",
+                    suggestion="Pass the caught error along as the cause of the new one.",
+                )
 
     for hidden in facts.suppressions:
         add(

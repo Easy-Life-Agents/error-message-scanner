@@ -3,9 +3,20 @@ from __future__ import annotations
 import tree_sitter_php
 from tree_sitter import Node
 
-from ..model import Function, Handler, Message
-from ..rules import Rules
-from .base import MAX_DEPTH, RAISED, Arguments, LanguagePack, State, line_of, mentions, text_of
+from ..model import SCREEN, Function, Handler, Message
+from ..rules import CallRule, Rules
+from .base import (
+    MAX_DEPTH,
+    RAISED,
+    RAISED_UNREAD,
+    Arguments,
+    LanguagePack,
+    State,
+    line_of,
+    mentions,
+    receiver_of,
+    text_of,
+)
 
 BROAD = {"Exception", "Throwable"}
 TECHNICAL = BROAD | {
@@ -14,6 +25,7 @@ TECHNICAL = BROAD | {
     "DatabaseException", "DatabaseExceptionWrapper", "EntityStorageException", "RequestException", "GuzzleException",
     "ConnectException", "ClientException",
 }
+PRINTED = CallRule(names=frozenset(), goes_to=SCREEN, text_only=True)
 CALLS = {
     "member_call_expression": "object",
     "nullsafe_member_call_expression": "object",
@@ -24,7 +36,7 @@ CALLS = {
 
 class PhpPack(LanguagePack):
     name = "PHP"
-    extensions = (".php", ".inc", ".module", ".install", ".theme", ".profile", ".engine")
+    extensions = (".php", ".phtml", ".inc", ".module", ".install", ".theme", ".profile", ".engine")
     rule_pack = "php"
     function_types = frozenset({"function_definition", "method_declaration"})
     handler_type = "catch_clause"
@@ -46,6 +58,7 @@ class PhpPack(LanguagePack):
         name = node.child_by_field_name("name")
         types = text_of(node.child_by_field_name("type")).split("|")
         short = {t.strip().rsplit("\\", 1)[-1] for t in types}
+        statements = [c for c in body.named_children if c.type != "comment"] if body else []
         return Handler(
             line=line_of(node),
             source=text_of(node),
@@ -55,6 +68,7 @@ class PhpPack(LanguagePack):
             empty=body is None
             or all(c.type in ("comment", "continue_statement", "empty_statement") for c in body.named_children),
             error_names={text_of(name)} if name is not None else set(),
+            first_statement=line_of(statements[0]) if statements else 0,
         )
 
     def visit(self, node: Node, state: State) -> None:
@@ -65,9 +79,15 @@ class PhpPack(LanguagePack):
         elif node.type == "exit_statement":
             shown = [c for c in node.named_children if c.type != "comment"]
             arguments = Arguments(shown, {}, text_of(node))
-            rule = state.rules.find_call("", "exit", arguments.source)
+            rule = state.rules.find_call("", "exit", arguments)
             if shown and rule is not None:
                 state.report(node, "exit", rule, arguments, False)
+        elif node.type in ("echo_statement", "print_intrinsic") and state.handler is not None:
+            shown = [c for c in node.named_children if c.type != "comment"]
+            message = Message()
+            for child in shown:
+                self.fill_message(child, message, state.rules)
+            state.report(node, "echo", PRINTED, Arguments(shown, {}, text_of(node)), False, message)
         elif node.type == "error_suppression_expression":
             state.suppress(node)
         elif node.type == "assignment_expression":
@@ -77,23 +97,27 @@ class PhpPack(LanguagePack):
         elif node.type == "variable_name" and state.handler is not None:
             in_catch = node.parent is not None and node.parent.type == self.handler_type
             if not in_catch and text_of(node) in state.error_names():
-                state.note_error_use()
+                state.note_error_use(text_of(node))
 
     def _visit_call(self, node: Node, state: State) -> None:
         receiver, name = self._split(node)
         arguments = self._arguments(node.child_by_field_name("arguments"))
-        rule = state.rules.find_call(receiver, name, arguments.source)
+        rule = state.rules.find_call(receiver, name, arguments)
         if rule is not None:
             state.report(node, f"{receiver}->{name}" if receiver else name, rule, arguments, False)
 
     def _visit_throw(self, node: Node, state: State) -> None:
         state.note_raise()
-        thrown = next((c for c in node.named_children if c.type == "object_creation_expression"), None)
-        if thrown is None:
+        thrown = next((c for c in node.named_children if c.type != "comment"), None)
+        if thrown is None or thrown.type == "variable_name":
+            return
+        if state.handler is not None and not mentions(text_of(thrown), state.error_names()):
+            state.note_unchained(node)
+        if thrown.type != "object_creation_expression":
+            # Made by another call, so which argument is the message is not known here.
+            state.report(node, "throw", RAISED_UNREAD, Arguments([], {}, text_of(thrown)), False)
             return
         name, arguments = self._created(thrown)
-        if state.handler is not None and not mentions(arguments.source, state.error_names()):
-            state.handler.unchained_lines.append(line_of(node))
         rule = state.rules.find_exception(name) or RAISED
         state.report(node, f"throw {name}", rule, arguments, False)
 
@@ -107,7 +131,7 @@ class PhpPack(LanguagePack):
         owner = CALLS[node.type]
         if owner is None:
             return "", text_of(node.child_by_field_name("function")).lstrip("\\")
-        return text_of(node.child_by_field_name(owner)), text_of(node.child_by_field_name("name"))
+        return receiver_of(node.child_by_field_name(owner)), text_of(node.child_by_field_name("name"))
 
     @staticmethod
     def _arguments(listed: Node | None) -> Arguments:
@@ -157,10 +181,10 @@ class PhpPack(LanguagePack):
                 arguments = self._arguments(node.child_by_field_name("arguments"))
             else:
                 name, arguments = self._created(node)
-            if name in rules.wrappers and arguments.positional:
-                go(arguments.positional[0])
-                for extra in arguments.positional[1:]:
-                    message.values += self.values_in(extra)
+            at = rules.wrappers.get(name)
+            if at is not None and len(arguments.positional) > at:
+                go(arguments.positional[at])
+                message.values += self.telling_values(arguments.positional[at + 1 :])
             else:
                 message.add_value(text_of(node))
         else:

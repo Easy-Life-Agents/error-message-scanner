@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -267,3 +268,140 @@ def test_one_failing_file_is_named_and_the_rest_are_scanned(tmp_path, monkeypatc
     result = scan(tmp_path)
     assert result.problems == ["a.py: could not be checked (KeyError: 'odd')"]
     assert len(result.findings) == 1
+
+
+def drupal(body):
+    return php(body, "drupal")
+
+
+@pytest.mark.parametrize("name", ["password_hash", "passwords", "passwordHash", "api_key", "auth_token"])
+def test_private_names_in_any_form_are_not_suggested(name):
+    [finding] = python(f"def reset({name}):\n  raise ValueError('Failed')\n").findings
+    assert name not in finding.suggestion
+
+
+@pytest.mark.parametrize("factory", ["$this->loggerFactory", "\\Drupal::service('logger.factory')"])
+def test_drupal_logger_factory_is_a_log(factory):
+    result = drupal("try { f(); } catch (\\Exception $e) { " + factory + "->get('x')->error('Failed'); }")
+    assert rules(result) == ["vague-message"]
+    assert [p.goes_to for p in result.places] == ["log"]
+
+
+def test_drupal_rules_apply_from_a_subfolder_or_a_deep_file(tmp_path):
+    deep = tmp_path / "src" / "Plugin" / "Field" / "FieldFormatter"
+    deep.mkdir(parents=True)
+    (tmp_path / "x.info.yml").write_text("type: module\n")
+    (deep / "A.php").write_text("<?php $this->messenger()->addError('Failed');")
+    for root in (tmp_path, tmp_path / "src", deep / "A.php"):
+        assert len(scan(root).findings) == 1, root
+
+
+def test_a_nested_catch_does_not_answer_for_the_outer_one():
+    code = (
+        "try:\n  f()\nexcept Exception{}:\n  try:\n    c()\n  except OSError as e:\n"
+        "    log.error('Could not clean %s: %s, check it', p, {})\n"
+    )
+    assert rules(python(code.format("", "e"))) == ["silent-catch"]
+    assert rules(python(code.format(" as outer", "outer"))) == []
+
+
+def test_php_echo_in_a_catch_is_shown_to_a_person():
+    code = "try { f(); } catch (\\Exception $e) { echo %s; }"
+    assert rules(php(code % "'Could not save invoice'")) == ["weak-message"]
+    assert rules(php(code % "$e->getMessage()")) == ["raw-error-on-screen"]
+
+
+def test_a_reason_covers_only_what_it_was_written_for():
+    assert [f.line for f in php("@unlink($a); // error-scan: ok optional\n@unlink($b);").findings] == [3]
+    assert php("// error-scan: ok optional\n@unlink($b);").findings == []
+    assert php("/*\n * error-scan: ok optional\n */\n@unlink($b);").findings == []
+    inner = "try { f(); } catch (\\Exception $e) {\n$x = 1;\n@unlink($a); // error-scan: ok optional\n}"
+    assert rules(php(inner)) == ["silent-catch"]
+    catch = "try:\n  f()\nexcept Exception:\n  # error-scan: ok the cache is\n  # optional here\n  x = None\n"
+    assert python(catch).findings == []
+
+
+def test_links_are_named_as_not_checked(tmp_path):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "a.py").write_text("raise ValueError\n")
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "link").symlink_to(tmp_path / "real")
+    (site / "b.py").symlink_to(tmp_path / "real" / "a.py")
+    assert sorted(scan(site).links) == ["b.py", "link"]
+
+
+def test_an_error_code_does_not_name_the_item():
+    assert rules(php("throw new Foo('Save failed', 500);")) == ["vague-message"]
+    assert rules(php("try { f(); } catch (Foo $e) { throw new Bar('Failed', 0, $e); }")) == ["vague-message"]
+    assert rules(php("trigger_error('Failed', E_USER_ERROR);")) == ["vague-message"]
+
+
+def test_a_status_message_about_errors_is_not_an_error():
+    assert drupal("$this->messenger()->addMessage($this->t('Error log cleared'));").places == []
+
+
+def test_names_ending_in_log_are_not_loggers():
+    assert php("$this->dialog->error('Failed'); $catalog->warning('x'); $blogger->error('x');").places == []
+    names = ("$log", "$this->auditLog", "$app_log", "$this->logger", "$mylogger", "\\Log")
+    assert len(php("".join(f"{n}->error('Failed');" for n in names)).places) == len(names)
+
+
+def test_types_without_parentheses_are_all_read():
+    assert rules(python("try:\n  f()\nexcept KeyError, Exception:\n  x = None\n")) == ["silent-catch"]
+
+
+def test_every_dropped_cause_is_reported():
+    code = (
+        "try:\n  f()\nexcept OSError:\n  if a:\n"
+        "    raise X('Could not open file_a, check it') from None  # error-scan: ok shown above\n"
+        "  raise X('Could not open file_b, check it') from None\n"
+    )
+    assert [(f.rule, f.line) for f in python(code).findings] == [("lost-cause", 6)]
+
+
+def test_an_error_made_by_a_factory_is_checked_for_its_cause():
+    code = "try { f(); } catch (\\Exception $e) { throw Foo::make('Could not open'%s); }"
+    assert rules(php(code % "")) == ["lost-cause"]
+    assert php(code % ", $e").findings == []
+    assert len(php(code % "").places) == 1
+
+
+def test_messages_passed_by_name_are_read():
+    assert php("throw new \\Exception(message: 'Could not open file a.txt, check it');").findings == []
+    assert rules(python("logger.error(msg='Failed')\n")) == ["vague-message"]
+
+
+def test_plural_text_is_judged():
+    found = drupal("$this->messenger()->addError($this->formatPlural($n, 'Error', 'Errors'));")
+    assert rules(found) == ["vague-message"]
+
+
+def test_php_templates_are_checked(tmp_path):
+    (tmp_path / "x.phtml").write_text("<p><?php throw new Exception(); ?></p>")
+    assert rules(scan(tmp_path)) == ["no-message"]
+
+
+def test_exclude_example_in_the_help_covers_the_top_folder(tmp_path):
+    (tmp_path / "tests").mkdir()
+    for name in ("test_b.py", "tests/test_a.py", "c.py"):
+        (tmp_path / name).write_text("raise ValueError\n")
+    assert [f.path for f in scan(tmp_path, ["*/test_*.py"]).findings] == ["c.py"]
+
+
+def test_code_that_was_not_understood_is_an_unfinished_scan(tmp_path, capsys):
+    (tmp_path / "a.py").write_text("raise ValueError('Failed')\n", encoding="utf-16")
+    assert main([str(tmp_path)]) == 2
+    assert main([str(tmp_path), "--write-baseline", str(tmp_path / "b.json")]) == 2
+    assert "a.py" in capsys.readouterr().err
+    assert main([str(tmp_path), "--allow-partial"]) == 0
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["raise ValueError('" + "a" * 60_000 + "')\n", "# error-scan: ok x\n" * 6_000, "x = 1  # note\n" * 6_000],
+)
+def test_odd_files_do_not_slow_the_scan(code):
+    started = time.monotonic()
+    python(code)
+    assert time.monotonic() - started < 5

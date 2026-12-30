@@ -66,6 +66,9 @@ def as_text(
         lines += [f"    {_clean(path)}" for path in result.partly_read[:10]]
     if result.skipped_folders:
         lines.append(f"Folders left out: {len(result.skipped_folders)} (--format json lists them)")
+    if result.links:
+        lines.append(f"NOT CHECKED, links are not followed: {len(result.links)}")
+        lines += [f"    {_clean(path)}" for path in result.links[:10]]
     lines += [f"NOT CHECKED: {_clean(problem)}" for problem in result.problems]
     return "\n".join(lines) + "\n"
 
@@ -83,6 +86,7 @@ def as_json(result: ScanResult, findings: list[Finding], known: int) -> str:
             "not_checked": dict(result.unchecked),
             "partly_read": result.partly_read,
             "folders_left_out": result.skipped_folders,
+            "links_not_followed": result.links,
             "problems": result.problems,
         },
         indent=2,

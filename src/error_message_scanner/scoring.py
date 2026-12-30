@@ -30,16 +30,18 @@ REASON = re.compile(
 STEP = re.compile(
     r"\b(try|check|please|must|should|use|run|install|set|see|choose|pick|enter|add|remove|make sure|"
     r"contact|open|go to|sign in|log in|wait|update|enable|create|select|give|start|say|type|write|save|"
-    r"has to be|need to|have to)\b",
+    r"has to be|need to|have to)\b(?!\s+(failed|failure|error|was|is|could|did))",
     re.IGNORECASE,
 )
 # This many telling words make a full description, so it is not called causeless.
 FULL_DESCRIPTION = 4
-NAMED_ITEM = re.compile(r"'[^']+'|\"[^\"]+\"|`[^`]+`|\w+_\w+|\d+|\w+\.\w{2,4}\b|--\w+")
+# Longer text is judged on its start, so an odd file cannot slow the scan down.
+MAX_JUDGED = 2000
+NAMED_ITEM = re.compile(r"'[^']+'|\"[^\"]+\"|`[^`]+`|\w_\w|\d|\w\.\w{2,4}\b|--\w+")
 
 # Never put these in a suggested message: credentials and personal details.
 PRIVATE = re.compile(
-    r"pass(word|wd|phrase)?\b|pwd|secret|token|credential|api_?key|private|auth|cookie|session|ssn|"
+    r"pass(word|wd|phrase)|\bpass\b|pwd|secret|token|credential|api_?key|private|auth|cookie|session|ssn|"
     r"e?mail|phone|address|birth|dob|account|routing|card|balance|salary|user_?name",
     re.IGNORECASE,
 )
@@ -72,7 +74,7 @@ def _only_the_error(report: Report) -> bool:
 
 def missing_points(report: Report) -> list[str]:
     message = report.message
-    literal = message.literal
+    literal = message.literal[:MAX_JUDGED]
     words = re.findall(r"[^\W\d_]{2,}", literal.lower())
     missing = []
     telling = {word for word in words if word not in EMPTY_WORDS}

@@ -8,7 +8,7 @@ from tree_sitter import Node
 
 from ..model import Function, Handler, Message
 from ..rules import Rules
-from .base import MAX_DEPTH, RAISED, Arguments, LanguagePack, State, line_of, mentions, text_of
+from .base import MAX_DEPTH, RAISED, Arguments, LanguagePack, State, line_of, mentions, receiver_of, text_of
 
 BROAD = {"Exception", "BaseException"}
 # ValueError is left out: programs raise it with a message of their own.
@@ -43,11 +43,13 @@ class PythonPack(LanguagePack):
         names: set[str] = set()
         types = ""
         if caught:
-            types = text_of(caught[0])
+            # `except A, B:` lists its types without parentheses from Python 3.14 on.
+            types = " ".join(text_of(c) for c in caught)
             if caught[0].type == "as_pattern":
                 types = text_of(caught[0].named_children[0])
                 names = {text_of(c) for c in caught[0].children if c.type == "as_pattern_target"}
         short = {t.rsplit(".", 1)[-1] for t in re.findall(r"[\w.]+", types)}
+        statements = [c for c in body.named_children if c.type != "comment"] if body else []
         return Handler(
             line=line_of(node),
             source=text_of(node),
@@ -56,6 +58,7 @@ class PythonPack(LanguagePack):
             technical=not caught or bool(TECHNICAL & short),
             empty=body is None or all(self._idle(c) for c in body.named_children),
             error_names=names,
+            first_statement=line_of(statements[0]) if statements else 0,
         )
 
     @staticmethod
@@ -74,7 +77,7 @@ class PythonPack(LanguagePack):
         elif node.type == "identifier" and state.handler is not None:
             in_target = node.parent is not None and node.parent.type == "as_pattern_target"
             if not in_target and text_of(node) in state.error_names():
-                state.note_error_use()
+                state.note_error_use(text_of(node))
 
     def _visit_call(self, node: Node, state: State) -> None:
         receiver, name = self._split(node.child_by_field_name("function"))
@@ -85,7 +88,7 @@ class PythonPack(LanguagePack):
             caught = {text_of(a).rsplit(".", 1)[-1] for a in arguments.positional}
             if BROAD & caught:
                 state.suppress(node)
-        rule = state.rules.find_call(receiver, name, arguments.source)
+        rule = state.rules.find_call(receiver, name, arguments)
         if rule is None:
             return
         exc_info = arguments.named.get("exc_info")
@@ -100,7 +103,7 @@ class PythonPack(LanguagePack):
             return
         if cause is not None and text_of(cause) == "None" and state.handler is not None:
             if not mentions(text_of(raised), state.error_names()):
-                state.handler.unchained_lines.append(line_of(node))
+                state.note_unchained(node)
         if raised.type == "call":
             name = self._split(raised.child_by_field_name("function"))[1]
             arguments = self._arguments(raised)
@@ -117,7 +120,7 @@ class PythonPack(LanguagePack):
     @staticmethod
     def _split(function: Node | None) -> tuple[str, str]:
         if function is not None and function.type == "attribute":
-            return text_of(function.child_by_field_name("object")), text_of(
+            return receiver_of(function.child_by_field_name("object")), text_of(
                 function.child_by_field_name("attribute")
             )
         return "", text_of(function)
@@ -165,7 +168,7 @@ class PythonPack(LanguagePack):
                 go(right)
             elif operator == "%" and right is not None:
                 go(left)
-                message.values += self.values_in(right)
+                message.values += self.telling_values([right])
             else:
                 message.add_value(text_of(node))
         elif node.type == "call":
@@ -176,8 +179,8 @@ class PythonPack(LanguagePack):
                 go(function.child_by_field_name("object"))
                 message.values += [text_of(a) for a in arguments.positional]
                 message.values += [text_of(a) for a in arguments.named.values()]
-            elif name in rules.wrappers and arguments.positional:
-                go(arguments.positional[0])
+            elif len(arguments.positional) > rules.wrappers.get(name, len(arguments.positional)):
+                go(arguments.positional[rules.wrappers[name]])
             else:
                 message.add_value(text_of(node))
         else:
