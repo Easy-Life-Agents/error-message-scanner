@@ -57,6 +57,8 @@ MAX_EXPRESSION = 2000
 MAX_NAME = 100
 # Opening marks and tags that never end, after which the rest is taken as text.
 MAX_BROKEN = 20
+# Boxes that never end, each of which means reading what follows again.
+MAX_NEVER_ENDED = 5
 # A variable with one of these names holds the message itself, written somewhere else.
 HOLDS_MESSAGE = re.compile(
     r"(?:^|[._])(?:\w*(?:errors?|messages?|msg|exception)|text|description|content|body|children|reason|details?)"
@@ -64,6 +66,12 @@ HOLDS_MESSAGE = re.compile(
     re.IGNORECASE,
 )
 IN_SCRIPT = re.compile(r"twig\$(\d+)\$")
+# Twig that writes code of its own into a script. It is kept there as a comment.
+WRITES_CODE = {"include", "block", "embed"}
+CODE_WRITTEN = re.compile(r"/\*twig\$(\d+)\$\*/")
+WRITTEN_STATEMENT = re.compile(r"[{};\n]\s*+(?:twig\$\d+\$\s*+[;}\n]|/\*twig\$)")
+BRANCHES = {"if", "for"}
+OTHER_BRANCH = {"else", "elseif"}
 
 
 @dataclass
@@ -77,6 +85,10 @@ class Piece:
     # Where its mark stands in the text the HTML is read from.
     at: int = 0
 
+    def word(self) -> str:
+        """The name of a `{% %}`, such as `if`."""
+        return self.body.split(None, 1)[0] if self.kind == "{%" and self.body else ""
+
 
 @dataclass
 class Gathered:
@@ -88,6 +100,10 @@ class Gathered:
     message: Message = field(default_factory=Message)
     # False when a variable in it holds the message itself.
     whole: bool = True
+    # The depth at the start of each `{% if %}` inside it: every branch starts from the same one.
+    branches: list[int] = field(default_factory=list)
+    # True in a branch that is shown instead of the one this was opened in.
+    paused: bool = False
 
 
 class TwigPack(LanguagePack):
@@ -115,6 +131,8 @@ class _Template:
         self.box: Gathered | None = None
         self.translated: Gathered | None = None
         self.scripts: list[tuple[int, int]] = []
+        # What was known just after the open box's tag, to go on from there if it never ends.
+        self.before_box = (0, 0, 0, 0, 0)
 
     def line(self, position: int) -> int:
         return bisect_right(self.breaks, position - 1) + 1
@@ -158,24 +176,34 @@ class _Template:
         return self.pieces[index].end + position - self.marks[index] - 1
 
     def read(self, scripts: JavaScriptPack, rules: Rules) -> FileFacts:
-        place, index, broken = 0, 0, 0
-        while place < len(self.flat):
+        place, index, broken, never_ended = 0, 0, 0, 0
+        while place < len(self.flat) or self.box is not None:
+            if place >= len(self.flat):
+                # The box may end in another template. What it holds is not known, and the rest is read without it.
+                never_ended += 1
+                if never_ended > MAX_NEVER_ENDED:
+                    self.facts.partly_read = True
+                    break
+                place, index, reports, hidden, scripts_seen = self.before_box
+                del self.facts.reports[reports:], self.facts.suppressions[hidden:], self.scripts[scripts_seen:]
+                self.box = self.translated = None
+                continue
             tag_at = self.flat.find("<", place)
             until = tag_at if tag_at >= 0 else len(self.flat)
             index = self._read_text(place, until, index)
             if tag_at < 0:
-                break
+                place = until
+                continue
             if self.flat.startswith("<!--", tag_at):
                 end = self.flat.find(COMMENT_END, tag_at)
                 place = end + len(COMMENT_END) if end >= 0 else len(self.flat)
-                index = self._skip(index, place)
+                index = self._read_aside(tag_at, place, index)
                 continue
             follows = self.flat[tag_at + 1 : tag_at + 2]
             may_be_tag = broken < MAX_BROKEN and (follows == "/" or follows.isalpha())
             tag = TAG.match(self.flat, tag_at) if may_be_tag else None
             if tag is None:
-                if follows.isalpha():
-                    broken += 1
+                broken += may_be_tag
                 self._add_text("<")
                 place = tag_at + 1
                 continue
@@ -187,18 +215,32 @@ class _Template:
                 end = closing.start() if closing else len(self.flat)
                 if name == "script" and self._attributes(tag).get("type", "").strip().lower() in SCRIPT_TYPES:
                     self.scripts.append((place, end))
-                index = self._skip(index, end)
+                index = self._read_aside(place, end, index)
                 place = end
-        # A box that never ends here may end in another template, and what it holds is not known.
         self._read_scripts(scripts, rules)
         self._read_comments()
         self.facts.reports.sort(key=lambda report: report.line)
         return self.facts
 
-    def _skip(self, index: int, until: int) -> int:
+    def _read_aside(self, place: int, until: int, index: int) -> int:
+        """Reads the Twig in an attribute, a script or a comment, whose text is no part of an open box."""
+        translated = None
         while index < len(self.pieces) and self.pieces[index].at < until:
-            self._note_ignored(self.pieces[index])
-            self._read_translated(self.pieces[index])
+            piece = self.pieces[index]
+            self._note_ignored(piece)
+            word = piece.word()
+            if translated is not None:
+                translated.message.add_literal(html.unescape(self.flat[place : piece.at]))
+            if word == "trans":
+                translated = Gathered(piece.start)
+            elif word == "endtrans" and translated is not None:
+                self._finish(translated, piece.end, "trans", only_errors=True)
+                translated = None
+            elif piece.kind == "{{" and translated is not None:
+                self._add_expression(piece.body, translated)
+            else:
+                self._read_translated(piece)
+            place = piece.at + 1
             index += 1
         return index
 
@@ -215,25 +257,23 @@ class _Template:
     def _add_text(self, text: str) -> None:
         if text:
             for gathered in (self.box, self.translated):
-                if gathered is not None:
+                if gathered is not None and not gathered.paused:
                     gathered.message.add_literal(html.unescape(text))
 
     def _read_tag(self, tag: re.Match, index: int) -> int:
         closes, name = bool(tag.group(1)), tag.group(2).lower()
         self._add_text(" ")
-        # Text in an attribute, such as a title, is not part of what the box says.
-        while index < len(self.pieces) and self.pieces[index].at < tag.end():
-            self._note_ignored(self.pieces[index])
-            self._read_translated(self.pieces[index])
-            index += 1
+        index = self._read_aside(tag.start(), tag.end(), index)
         if self.box is not None:
-            if name == self.box.tag and not tag.group(3).endswith("/"):
+            if name == self.box.tag and not self.box.paused and not tag.group(3).endswith("/"):
                 self.box.depth += -1 if closes else 1
                 if self.box.depth == 0:
                     self._finish(self.box, tag.end(), "error box")
                     self.box = None
         elif not closes and name not in VOID and not tag.group(3).endswith("/") and self._is_error_box(tag):
             self.box = Gathered(self.original(tag.start()), name)
+            facts = self.facts
+            self.before_box = (tag.end(), index, len(facts.reports), len(facts.suppressions), len(self.scripts))
         return index
 
     @staticmethod
@@ -249,7 +289,9 @@ class _Template:
 
     def _read_piece(self, piece: Piece) -> None:
         self._note_ignored(piece)
-        word = piece.body.split(None, 1)[0] if piece.kind == "{%" and piece.body else ""
+        word = piece.word()
+        if self.box is not None:
+            self._follow_branch(self.box, word)
         if word == "trans":
             self.translated = Gathered(piece.start)
         elif word == "endtrans" and self.translated is not None:
@@ -258,10 +300,26 @@ class _Template:
             self.translated = None
         elif piece.kind == "{{" and (self.box is not None or self.translated is not None):
             for gathered in (self.box, self.translated):
-                if gathered is not None:
+                if gathered is not None and not gathered.paused:
                     self._add_expression(piece.body, gathered)
         else:
             self._read_translated(piece)
+
+    @staticmethod
+    def _follow_branch(box: Gathered, word: str) -> None:
+        """Counts a tag that is opened in both branches of an `{% if %}` once."""
+        if word in BRANCHES:
+            box.branches.append(box.depth)
+        elif word in OTHER_BRANCH:
+            if box.branches:
+                box.depth = box.branches[-1]
+            else:
+                box.paused = True
+        elif word in ("endif", "endfor"):
+            if box.branches:
+                box.branches.pop()
+            else:
+                box.paused = False
 
     def _add_expression(self, body: str, gathered: Gathered) -> None:
         for part in _joined(body):
@@ -279,13 +337,16 @@ class _Template:
         """Each `'text'|t` in a piece of Twig that says something failed."""
         if piece.kind == "{#" or "|" not in piece.body:
             return
+        begins = None
         for text in STRINGS.finditer(piece.body):
-            if TRANSLATED.match(piece.body, text.end()):
-                found = Gathered(piece.start)
+            if translated := TRANSLATED.match(piece.body, text.end()):
+                if begins is None:
+                    begins = self.source.index(piece.body, piece.start)
+                found = Gathered(begins + text.start())
                 literal = _unquote(text.group())
                 found.message.add_literal(literal)
                 found.message.values += PLACEHOLDER.findall(literal)
-                self._finish(found, piece.end, "|t", only_errors=True)
+                self._finish(found, begins + translated.end(), "|t", only_errors=True)
 
     def _finish(self, found: Gathered, end: int, call: str, only_errors: bool = False) -> None:
         message = found.message
@@ -327,7 +388,10 @@ class _Template:
             while index < len(self.pieces) and self.pieces[index].at < end:
                 piece = self.pieces[index]
                 code.append(self.flat[place : piece.at])
-                code.append(f"twig${index}$" if piece.kind == "{{" else "")
+                if piece.kind == "{{":
+                    code.append(f"twig${index}$")
+                elif piece.word() in WRITES_CODE:
+                    code.append(f"/*twig${index}$*/")
                 piece_lines = self.source.count("\n", piece.start, piece.end)
                 code.append("\n" * piece_lines)
                 line += self.flat.count("\n", place, piece.at) + piece_lines
@@ -341,6 +405,9 @@ class _Template:
             if report.message is not None:
                 self._restore_message(report.message)
         for handler in found.handlers:
+            if WRITTEN_STATEMENT.search(handler.source):
+                # Twig writes a part of this catch, so what it does cannot be read here.
+                handler.uses_error = True
             handler.source = self._restore(handler.source)
             handler.unchained = [(at, self._restore(text)) for at, text in handler.unchained]
         self.facts.reports += found.reports
@@ -353,9 +420,11 @@ class _Template:
         return self.pieces[index].body if index < len(self.pieces) else found.group()
 
     def _restore(self, text: str) -> str:
+        text = CODE_WRITTEN.sub(lambda found: "{% " + self._body(found) + " %}", text)
         return IN_SCRIPT.sub(lambda found: "{{ " + self._body(found) + " }}", text)
 
     def _restore_message(self, message: Message) -> None:
+        message.text, message.literal = CODE_WRITTEN.sub("", message.text), CODE_WRITTEN.sub("", message.literal)
         inside = [self._body(found) for found in IN_SCRIPT.finditer(message.literal)]
         message.text = IN_SCRIPT.sub(lambda found: "{" + self._body(found) + "}", message.text)
         message.literal = IN_SCRIPT.sub(" ", message.literal)
