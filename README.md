@@ -15,8 +15,12 @@ It only reads the code. It never runs it, changes it or sends it anywhere.
 | Python | `logging`, FastAPI, Django messages |
 | PHP | PSR-3 loggers, `trigger_error`, Drupal |
 | JavaScript | `console`, `alert`, promises, Express, page text set in a `catch` |
+| TypeScript | All that JavaScript has, in `.ts` and `.tsx`, and RxJS `catchError` |
 | Java | SLF4J, Log4j, `java.util.logging`, Spring, Android `Log` and `Toast` |
 | Twig | Translated text, error boxes, `ignore missing`, JavaScript in a `<script>` |
+| HTML | Error boxes and scripts, also in pages with Jinja or Django marks |
+| Svelte | Scripts, functions in the markup, error boxes, `{:catch}` blocks |
+| Shell | `echo` and `printf` to the error output, `die` and similar, `exit` with no message, `2>/dev/null` |
 
 A folder needs no framework. Drupal's own calls are added when the code belongs to a Drupal module, theme or
 site.
@@ -28,7 +32,11 @@ Code in any other language is counted and named at the end, never passed over:
 A Twig template catches no errors, so the scanner looks at the error text in it: translated text that says something
 failed, and the text of boxes with `role="alert"` or a class such as `messages--error`. Text a template only prints,
 as with `{{ errors }}`, is written somewhere else and is listed as not judged. In a file such as `a.js.twig`, only the
-Twig is read.
+Twig is read. HTML and Svelte are read in the same way, and their scripts as JavaScript or TypeScript.
+
+A shell script has no catch. There the scanner looks for a command whose error text is thrown away and whose result
+nothing checks, and for a test that ends the script without a word. A script that runs another command and stops when
+it fails is left alone, because that command has said what went wrong. Zsh is not read.
 
 ## Install
 
@@ -78,8 +86,8 @@ The report has one part for each language, with its own findings and totals:
 |---|---|
 | `silent-catch` | An error is caught and nothing is reported. |
 | `lost-cause` | A new error is raised and the one that caused it is dropped. |
-| `suppressed-error` | An error is switched off, as with `@` in PHP or `ignore missing` in Twig. |
-| `no-message` | A general error is raised with no message. |
+| `suppressed-error` | An error is switched off, as with `@` in PHP, `ignore missing` in Twig or `2>/dev/null` in a script. |
+| `no-message` | A general error is raised, or a script stopped, with no message. |
 | `vague-message` | The message has at most one of the four parts below. |
 | `weak-message` | The message has two of them. |
 | `raw-error-on-screen` | The text of a caught error is shown to a person as it is. |
@@ -104,6 +112,8 @@ Put the reason beside the code, or on the line above it. A reason is required.
 
     except OSError:  # error-scan: ok the cache is optional
 
+In HTML, Twig and Svelte it can be an HTML comment: `<!-- error-scan: ok fixed text -->`.
+
 ### Start with an old code base
 
 Record what is there today, then see only what is new:
@@ -120,6 +130,16 @@ Record what is there today, then see only what is new:
 | 2 | The scan is not complete: a file could not be read, or none of the code is in a language it reads or was asked for. |
 
 `--allow-partial` accepts files whose syntax was only understood in part.
+
+## Scanning code you do not trust
+
+The code is only read, but it can be written to slow a scan down or to fool whoever reads the report.
+
+- A file larger than 2 MB is not read. One that takes more than a minute is stopped. Both are named as not checked.
+- What one file and one whole scan can add to a report is limited, and the report says when that happens.
+- The JSON holds pieces of the source as they are, which can include a password written in the code, or HTML. Escape
+  every value before you show it on a page, and keep the report as private as the code.
+- A program that starts the scan for somebody else should set its own time and memory limits as well.
 
 ## List every error message
 

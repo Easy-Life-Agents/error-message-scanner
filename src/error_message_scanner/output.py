@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from dataclasses import asdict
 
@@ -11,6 +12,9 @@ from .scan import PLATFORM_LANGUAGE, UNKNOWN, ScanResult
 
 # Raised when a key changes its name or meaning, so a program reading this can tell.
 FORMAT_VERSION = 1
+
+# Build servers act on lines such as `::set-env` and `##vso[...]`, which scanned code could hold.
+BUILD_COMMAND = re.compile(r"^:(?=:)|#(?=#(?:\[|vso\[))", re.IGNORECASE)
 
 PLACES = {
     SCREEN: "a person sees it",
@@ -24,6 +28,7 @@ def clean(text: str, limit: int = 160) -> str:
     """One printable line. Scanned code must not send control codes to a terminal."""
     line = " ".join(text.split())
     line = "".join(c if c.isprintable() else "?" for c in line)
+    line = BUILD_COMMAND.sub(lambda sign: sign.group() + " ", line)
     return line if len(line) <= limit else line[: limit - 3] + "..."
 
 

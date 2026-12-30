@@ -65,11 +65,13 @@ HOLDS_MESSAGE = re.compile(
     r"(?:\.\w+|\[[^\]]*\])?$",
     re.IGNORECASE,
 )
+# A reason given in an HTML comment.
+HTML_REASON = re.compile(r"<!--\s*+(error-scan:\s*+ok\b[^\n]{0,500}?)-->", re.IGNORECASE)
 IN_SCRIPT = re.compile(r"twig\$(\d+)\$")
 # Twig that writes code of its own into a script. It is kept there as a comment.
 WRITES_CODE = {"include", "block", "embed"}
 CODE_WRITTEN = re.compile(r"/\*twig\$(\d+)\$\*/")
-WRITTEN_STATEMENT = re.compile(r"[{};\n]\s*+(?:twig\$\d+\$\s*+[;}\n]|/\*twig\$)")
+WRITTEN_STATEMENT = re.compile(r"[{};\n][^\S\n]*+(?:twig\$\d+\$\s*+[;}\n]|/\*twig\$)")
 BRANCHES = {"if", "for"}
 OTHER_BRANCH = {"else", "elseif"}
 
@@ -116,11 +118,16 @@ class TwigPack(LanguagePack):
         super().__init__()
         self._scripts = JavaScriptPack()
 
-    def read(self, source: bytes, rules: Rules) -> FileFacts:
-        return _Template(source.decode("utf-8", "replace").replace(MARK, " ")).read(self._scripts, rules)
+    def read(self, source: bytes, rules: Rules, extension: str = "") -> FileFacts:
+        return Template(source.decode("utf-8", "replace").replace(MARK, " ")).read(self._scripts, rules)
 
 
-class _Template:
+class Template:
+    """One file being read. HTML and Svelte files change the parts that differ."""
+
+    # An opening mark with no end is a fault in a template. In a plain page it is only text.
+    marks_must_end = True
+
     def __init__(self, source: str) -> None:
         self.source = source
         self.facts = FileFacts()
@@ -150,7 +157,7 @@ class _Template:
             kind = opening.group()
             ending = ENDINGS[kind].match(self.source, opening.end())
             if ending is None:
-                self.facts.partly_read = True
+                self.facts.partly_read = self.marks_must_end
                 broken += 1
                 keep(self.source[place : opening.end()])
                 place = opening.end()
@@ -399,7 +406,9 @@ class _Template:
                 index += 1
             code.append(self.flat[place:end] + ";")
             line += self.flat.count("\n", place, end)
-        found = pack.read("".join(code).encode("utf-8", "replace"), rules)
+        self._take_script(pack.read("".join(code).encode("utf-8", "replace"), rules))
+
+    def _take_script(self, found: FileFacts) -> None:
         for report in found.reports:
             report.source = self._restore(report.source)
             if report.message is not None:
@@ -440,6 +449,13 @@ class _Template:
             begins = self.breaks[line - 2] + 1 if line > 1 else 0
             beside = self.source[begins : piece.start].strip()
             self.facts.accepted.add(line if beside else self.line(piece.end - 1) + 1)
+        for found in HTML_REASON.finditer(self.source):
+            if not ACCEPT.search(found.group(1)).group(1).strip():
+                continue
+            line = self.line(found.start())
+            begins = self.breaks[line - 2] + 1 if line > 1 else 0
+            beside = self.source[begins : found.start()].strip()
+            self.facts.accepted.add(line if beside else line + 1)
 
 
 def _unquote(text: str) -> str:

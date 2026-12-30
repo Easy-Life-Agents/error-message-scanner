@@ -43,6 +43,8 @@ PACKAGES = {
     "tree-sitter-php": "0.26.0",
     "tree-sitter-javascript": "0.25.0",
     "tree-sitter-java": "0.23.5",
+    "tree-sitter-typescript": "0.23.2",
+    "tree-sitter-bash": "0.25.1",
 }
 # One fixed date, so that the same content gives the same file.
 DATE = (2020, 1, 1, 0, 0, 0)

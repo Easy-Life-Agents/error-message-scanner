@@ -11,8 +11,13 @@ CONSOLE = "console"
 
 SEVERITIES = ("low", "medium", "high")
 
+# What one file may add to a report, in characters, and what each record costs beside its source.
+MAX_KEPT = 10_000_000
+RECORD_SIZE = 300
+# A longer name is not one that a person wrote.
+MAX_NAME = 200
 
-@dataclass
+
 class Message:
     """An error message as written in the source.
 
@@ -20,18 +25,38 @@ class Message:
     text alone. `values` holds the source of each inserted expression.
     """
 
-    text: str = ""
-    literal: str = ""
-    values: list[str] = field(default_factory=list)
+    def __init__(self) -> None:
+        # Parts, put together when asked for: adding to one long text copies all of it each time.
+        self._text: list[str] = []
+        self._literal: list[str] = []
+        self.values: list[str] = []
+
+    @property
+    def text(self) -> str:
+        self._text = ["".join(self._text)]
+        return self._text[0]
+
+    @text.setter
+    def text(self, text: str) -> None:
+        self._text = [text]
+
+    @property
+    def literal(self) -> str:
+        self._literal = ["".join(self._literal)]
+        return self._literal[0]
+
+    @literal.setter
+    def literal(self, text: str) -> None:
+        self._literal = [text]
 
     def add_literal(self, text: str) -> None:
-        self.text += text
-        self.literal += text
+        self._text.append(text)
+        self._literal.append(text)
 
     def add_value(self, source: str) -> None:
-        self.text += "{" + source + "}"
+        self._text.append("{" + source + "}")
         # A space keeps the words on each side of a value apart.
-        self.literal += " "
+        self._literal.append(" ")
         self.values.append(source)
 
 
@@ -39,6 +64,10 @@ class Message:
 class Function:
     name: str
     parameters: list[str]
+
+    def __post_init__(self) -> None:
+        self.name = self.name[:MAX_NAME]
+        self.parameters = [name[:MAX_NAME] for name in self.parameters[:MAX_NAME]]
 
 
 @dataclass
@@ -135,6 +164,16 @@ class FileFacts:
     # Lines that a comment giving a reason covers.
     accepted: set[int] = field(default_factory=set)
     partly_read: bool = False
+    # How much has been recorded, and whether that is all one file may add.
+    kept: int = 0
+    full: bool = False
+
+    def has_room(self, size: int) -> bool:
+        """Counts one more record. Nested code repeats the text inside it, so a small file can ask for gigabytes."""
+        self.kept += size + RECORD_SIZE
+        if self.kept > MAX_KEPT:
+            self.full = self.partly_read = True
+        return not self.full
 
 
 @dataclass

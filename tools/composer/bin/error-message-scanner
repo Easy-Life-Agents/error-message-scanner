@@ -48,7 +48,8 @@ $newer = null;
 $seen = [];
 foreach ($offered as $name) {
     $version = '';
-    $ask = [$name, '-c', 'import sys; print("%d.%d" % sys.version_info[:2])'];
+    // -I keeps the check itself from running code out of the current folder.
+    $ask = [$name, '-I', '-c', 'import sys; print("%d.%d" % sys.version_info[:2])'];
     if (run($ask, [1 => ['pipe', 'w'], 2 => $silent], $version) !== 0 || !preg_match('/^\d+\.\d+$/', $version)) {
         continue;
     }
