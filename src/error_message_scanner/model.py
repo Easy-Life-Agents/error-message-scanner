@@ -146,4 +146,5 @@ class Finding:
     goes_to: str = ""
     score: int | None = None
     missing: list[str] = field(default_factory=list)
+    language: str = ""
     fingerprint: str = ""

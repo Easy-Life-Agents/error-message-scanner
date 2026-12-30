@@ -53,6 +53,7 @@ class Place:
     line: int
     call: str
     goes_to: str
+    language: str
 
 
 @dataclass
@@ -63,7 +64,7 @@ class FileResult:
     places: list[Place] = field(default_factory=list)
     handlers: int = 0
     messages: list[MessageEntry] = field(default_factory=list)
-    not_judged: int = 0
+    statuses: Counter = field(default_factory=Counter)
     partly_read: bool = False
     problem: str = ""
 
@@ -74,9 +75,12 @@ class ScanResult:
     places: list[Place] = field(default_factory=list)
     languages: Counter = field(default_factory=Counter)
     frameworks: list[str] = field(default_factory=list)
-    handlers: int = 0
+    # Each of these is counted by language.
+    handlers: Counter = field(default_factory=Counter)
+    statuses: dict[str, Counter] = field(default_factory=dict)
     messages: list[MessageEntry] = field(default_factory=list)
-    not_judged: int = 0
+    # Languages this program reads that the person did not ask for.
+    left_out: Counter = field(default_factory=Counter)
     unchecked: Counter = field(default_factory=Counter)
     unchecked_examples: dict[str, list[str]] = field(default_factory=dict)
     partly_read: list[str] = field(default_factory=list)
@@ -93,9 +97,15 @@ class ScanResult:
     @property
     def nothing_read(self) -> bool:
         """True when there is code here and none of it could be read."""
-        return bool(self.unchecked) and not self.languages
+        return bool(self.unchecked or self.left_out) and not self.languages
+
+    @property
+    def not_judged(self) -> int:
+        return sum(counts[NOT_JUDGED] for counts in self.statuses.values())
 
 
+# The language each platform adds its rules to.
+PLATFORM_LANGUAGE = {"Drupal": "PHP"}
 BY_NAME = {pack.name: pack for pack in PACKS}
 
 
@@ -135,9 +145,9 @@ def scan_source(
         language=pack.name,
         findings=findings,
         messages=messages,
-        places=[Place(path, r.line, r.call, r.goes_to) for r in facts.reports],
+        places=[Place(path, r.line, r.call, r.goes_to, pack.name) for r in facts.reports],
         handlers=len(facts.handlers),
-        not_judged=sum(m.status == NOT_JUDGED for m in messages),
+        statuses=Counter(m.status for m in messages),
         partly_read=facts.has_syntax_errors,
     )
 
@@ -188,9 +198,13 @@ def _inside_drupal(path: Path) -> bool:
 
 
 def scan(
-    root: Path, exclude: list[str] | None = None, jobs: int | None = None, all_messages: bool = False
+    root: Path, exclude: list[str] | None = None, jobs: int | None = None, all_messages: bool = False,
+    languages: list[str] | None = None,
 ) -> ScanResult:
-    """Scans a folder or one file. The code scanned is read and never run."""
+    """Scans a folder or one file. The code scanned is read and never run.
+
+    `languages` keeps only the languages named, and None keeps them all.
+    """
     result = ScanResult()
     work: list[Job] = []
     exclude = exclude or []
@@ -214,7 +228,9 @@ def scan(
             if os.access(file, os.X_OK) or file == root:
                 result.problems.append(f"{shown}: could not be read ({error.strerror})")
             return
-        if language in BY_NAME:
+        if language in BY_NAME and languages and language not in languages:
+            result.left_out[language] += 1
+        elif language in BY_NAME:
             work.append((str(file), shown, ("drupal",) if drupal else (), language, all_messages))
         elif language is not None:
             result.skip(language, shown)
@@ -222,7 +238,7 @@ def scan(
     if root.is_file():
         drupal = _inside_drupal(root)
         take(root, root.name, drupal)
-        if not work and not result.unchecked and not result.problems:
+        if not (work or result.unchecked or result.left_out or result.problems):
             result.skip(UNKNOWN, root.name)
     else:
         drupal_roots: set[Path] = {root} if _inside_drupal(root) else set()
@@ -270,9 +286,9 @@ def scan(
         result.languages[file.language] += 1
         result.findings += file.findings
         result.places += file.places
-        result.handlers += file.handlers
+        result.handlers[file.language] += file.handlers
+        result.statuses.setdefault(file.language, Counter()).update(file.statuses)
         result.messages += file.messages
-        result.not_judged += file.not_judged
         if file.partly_read:
             result.partly_read.append(file.path)
     return result

@@ -34,7 +34,10 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
         if rule != "silent-catch" and not facts.accepted.isdisjoint(range(line, _last_line(line, source) + 1)):
             return None
         findings.append(
-            Finding(rule, severity, path, line, function.name if function else "", source, problem, **more)
+            Finding(
+                rule, severity, path, line, function.name if function else "", source, problem,
+                language=language, **more,
+            )
         )
         return findings[-1]
 

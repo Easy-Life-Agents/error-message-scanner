@@ -185,7 +185,7 @@ def test_unsupported_languages_are_named(tmp_path, capsys):
     (tmp_path / "notes.txt").write_text("hello")
     code, shown = run_json(capsys, tmp_path)
     assert code == 0
-    assert shown["languages"] == [{"name": "Python", "files": 1}]
+    assert [(entry["name"], entry["files"]) for entry in shown["languages"]] == [("Python", 1)]
     found = {entry["name"]: entry for entry in shown["languages_not_supported"]}
     assert {name: entry["files"] for name, entry in found.items()} == {
         "JavaScript": 7, "Java": 1, "Shell": 1, "unknown": 1,

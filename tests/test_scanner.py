@@ -76,7 +76,7 @@ def test_reason_is_needed_to_accept_silence():
 def test_text_in_a_variable_is_counted_and_not_judged():
     result = python("raise ValueError(message)\n")
     assert result.findings == []
-    assert result.not_judged == 1
+    assert result.statuses["not-judged"] == 1
 
 
 def test_suggestion_uses_names_and_never_private_ones():

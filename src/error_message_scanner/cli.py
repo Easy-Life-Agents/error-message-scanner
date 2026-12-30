@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import __version__, baseline, output
 from .model import SEVERITIES
-from .scan import ScanResult, scan
+from .scan import BY_NAME, ScanResult, scan
 
 
 def _count(text: str) -> int:
@@ -15,6 +15,13 @@ def _count(text: str) -> int:
     if number < 0:
         raise argparse.ArgumentTypeError("must be 0 or more")
     return number
+
+
+def _language(text: str) -> str:
+    names = {name.lower(): name for name in BY_NAME}
+    if text.lower() not in names:
+        raise argparse.ArgumentTypeError(f"{text} is not read yet, choose from {', '.join(sorted(BY_NAME))}")
+    return names[text.lower()]
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -27,7 +34,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("--where", action="store_true", help="also list every place an error is reported")
     parser.add_argument("--all-messages", action="store_true", help="list every error message, good ones too")
-    parser.add_argument("--limit", type=_count, default=50, help="findings to show as text, 0 for all (50)")
+    parser.add_argument(
+        "--language", type=_language, action="append", metavar="NAME",
+        help="check only this language, such as PHP; may be repeated",
+    )
+    parser.add_argument(
+        "--limit", type=_count, default=50, help="findings to show as text for each language, 0 for all (50)"
+    )
     parser.add_argument(
         "--exclude", action="append", default=[], metavar="PATTERN",
         help="leave out paths matching this pattern, such as 'tests' or '*/test_*.py'; may be repeated",
@@ -53,12 +66,15 @@ def main(argv: list[str] | None = None) -> int:
     if not options.path.exists():
         print(f"There is nothing at {options.path}. Check the path and try again.", file=sys.stderr)
         return 2
+
     def unfinished(result: ScanResult) -> bool:
         return bool(result.problems or result.nothing_read or (result.partly_read and not options.allow_partial))
 
     try:
         known = baseline.read(options.baseline) if options.baseline else set()
-        result = scan(options.path, options.exclude, all_messages=options.all_messages)
+        result = scan(
+            options.path, options.exclude, all_messages=options.all_messages, languages=options.language
+        )
         if options.write_baseline:
             baseline.write(options.write_baseline, result.findings)
             print(f"Recorded {len(result.findings)} findings in {options.write_baseline}.")
@@ -67,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
             for path in result.partly_read:
                 print(f"Read only in part, the syntax was not understood: {output.clean(path)}", file=sys.stderr)
             if result.nothing_read:
-                print("None of the code here is in a language this scanner reads.", file=sys.stderr)
+                print("No code was checked: none of it is in a language asked for and read here.", file=sys.stderr)
             return 2 if unfinished(result) else 0
     except baseline.BaselineError as error:
         print(error, file=sys.stderr)

@@ -32,9 +32,20 @@ It needs Python 3.11 or newer.
 
     error-message-scanner path/to/code
 
+The report has one part for each language, with its own findings and totals:
+
+    Python
+    ======
+
     src/invoices.py:42  high  silent-catch
         Every kind of error is caught here and nothing is reported.
         Try: Log it with its cause, pass it on, or add a comment: error-scan: ok <reason>
+
+    Python: 12 files checked
+        Places that catch an error: 9
+        Places that report one: 31
+        Error messages: 30 (21 good, 6 with a problem, 3 not judged)
+        Findings: 1 high, 4 medium, 2 low
 
 | Rule | What it means |
 |---|---|
@@ -52,7 +63,8 @@ comes from fixed rules about the words. It is a guide, and it cannot tell whethe
 Useful options:
 
 - `--where` lists every place an error is reported.
-- `--exclude 'tests'` leaves out paths. It may be repeated.
+- `--language PHP` checks one language. It may be repeated.
+- `--exclude '*/tests'` leaves out every folder named `tests`. It may be repeated.
 - `--format json` gives output for another program.
 - `--fail-on high` changes which findings give exit code 1. The default is `medium`.
 
@@ -78,7 +90,7 @@ Record what is there today, then see only what is new:
 |---|---|
 | 0 | Nothing at or above `--fail-on`. |
 | 1 | There are findings. |
-| 2 | The scan is not complete: a file could not be read, or none of the code is in a supported language. |
+| 2 | The scan is not complete: a file could not be read, or none of the code is in a language it reads or was asked for. |
 
 `--allow-partial` accepts files whose syntax was only understood in part.
 
@@ -93,10 +105,9 @@ Record what is there today, then see only what is new:
         12  good  raise ValueError  "The port {port} is not free, choose another"
         20  problem  raise ValueError  "Failed"
         31  not-judged  raise ValueError  (Its text is held in a variable or made by another call.)
-    Error messages: 3 (1 good, 1 with a problem, 1 not judged)
 
 With `--format json` they are under `messages`, each with its text, place, level, who sees it, score and the
-findings about it. The exit code still depends on the findings only. A baseline hides findings, not messages.
+findings about it. Every finding and message names its language, and `languages` has the totals of each. The exit code still depends on the findings only. A baseline hides findings, not messages.
 
 **What counts:** errors that are raised or thrown, log calls at warning or above, messages that tell a person
 something failed, `trigger_error`, and the messages of validation constraints.
