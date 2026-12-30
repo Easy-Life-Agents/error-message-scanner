@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import re
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ SKIPPED_FOLDERS = {
     "venv", "env", "node_modules", "vendor", "bower_components", "__pycache__",
     "site-packages", "dist", "build", "contrib",
 }
+PACKAGE_NAMES = {"build", "contrib", "dist", "env", "vendor"}
 # Code this version has no pack for. Named in the report, never passed over.
 UNCHECKED = {
     ".ts": "TypeScript",
@@ -148,7 +150,7 @@ def scan_source(
         places=[Place(path, r.line, r.call, r.goes_to, pack.name) for r in facts.reports],
         handlers=len(facts.handlers),
         statuses=Counter(m.status for m in messages),
-        partly_read=facts.has_syntax_errors,
+        partly_read=facts.partly_read,
     )
 
 
@@ -197,10 +199,15 @@ def _inside_drupal(path: Path) -> bool:
     return False
 
 
-def _in_java_package(folder: Path) -> bool:
-    """True below `src/.../java`, where a folder named `build` is a package and not a build's output."""
-    parts = folder.resolve().parts
-    return "src" in parts and "java" in parts[parts.index("src") :]
+def _is_java_package(root: Path, folder: Path, name: str) -> bool:
+    """True below `src/main/java`, where a folder named `build` is a package and not a build's output."""
+    if name not in PACKAGE_NAMES:
+        return False
+    inside = folder.relative_to(root).as_posix()
+    # Above the folder scanned, only the two usual names count: a project may live in `~/src/java`.
+    return bool(re.search(r"(^|/)src/[^/]+/java(/|$)", inside)) or bool(
+        re.search(r"/src/(main|test)/java(/|$)", root.resolve().as_posix())
+    )
 
 
 def scan(
@@ -260,7 +267,7 @@ def scan(
                     result.links.append(shown)
                 elif (
                     name.startswith(".")
-                    or (name in SKIPPED_FOLDERS and not _in_java_package(here))
+                    or (name in SKIPPED_FOLDERS and not _is_java_package(root, here, name))
                     or core
                     or left_out(shown)
                 ):

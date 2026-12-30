@@ -132,7 +132,7 @@ class FileFacts:
     suppressions: list[Suppression] = field(default_factory=list)
     # Lines that a comment giving a reason covers.
     accepted: set[int] = field(default_factory=set)
-    has_syntax_errors: bool = False
+    partly_read: bool = False
 
 
 @dataclass

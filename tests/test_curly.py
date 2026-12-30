@@ -185,14 +185,67 @@ def test_a_null_check_that_names_the_value_is_not_vague():
     ("path", "code"),
     [
         ("a.js", "f()" + ".catch(() => {})" * 5000),
-        ("a.js", "f(new Error(" * 1000 + "'x'" + "))" * 1000),
+        ("a.js", "f(" + "() => 1, " * 30000 + "1)"),
+        ("a.js", "p.then(" + "() => 1, " * 30000 + "1)"),
+        ("a.js", "new Error(" * 20000 + "1" + ")" * 20000),
+        ("a.js", "try {} catch (e) {" + "a = " * 50000 + "e }"),
+        ("a.js", "try {} catch (e) {" + "".join(f"a{i} = e;" for i in range(20000)) + "}"),
+        ("a.js", "try {} catch (e) { alert(t('" + "." * 200000 + " x')) }"),
+        ("a.php", "<?php try {} catch (E $e) {" + "".join(f"$a{i} = $e;" for i in range(20000)) + "}"),
+        ("a.php", "<?php " + "$logger->error(" * 10000 + "1" + ")" * 10000 + ";"),
         ("A.java", "class A { void f() { x" + '.log("a")' * 5000 + "; } }"),
+        ("A.java", 'class A { @N(message = "' + "_" * 200000 + ' x") int a; }'),
     ],
 )
-def test_long_chains_are_read_quickly(path, code):
+def test_odd_files_are_read_quickly(path, code):
     started = time.monotonic()
     scan_source(path, code.encode())
     assert time.monotonic() - started < 10
+
+
+def test_code_nested_too_deep_to_judge_is_said_to_be_partly_read():
+    assert scan_source("a.js", b"f(" * 90 + b"1" + b")" * 90).partly_read is False
+    assert scan_source("a.js", b"f(" * 200 + b"1" + b")" * 200).partly_read is True
+
+
+@pytest.mark.parametrize(
+    "told",
+    [
+        "alert(messages.saveFailed);", "setError(SAVE_FAILED);", "res.status(500).json(body);",
+        "res.status(500).end();", "box.innerHTML += failed;", "box.textContent = failed;",
+    ],
+)
+def test_a_text_kept_elsewhere_still_tells_somebody(told):
+    assert rules(js(f"try {{ a() }} catch (e) {{ {told} }}")) == []
+
+
+@pytest.mark.parametrize("cleared", ["setError(null);", "box.innerHTML = '';", "setError('');"])
+def test_clearing_a_message_tells_nobody(cleared):
+    assert rules(js(f"try {{ a() }} catch (e) {{ {cleared} }}")) == [("silent-catch", "high")]
+
+
+@pytest.mark.parametrize("told", ["System.err.println(FAILED);", "response.sendError(500);"])
+def test_java_text_kept_elsewhere_still_tells_somebody(told):
+    assert rules(java("try { a(); } catch (Exception e) { " + told + " }")) == []
+
+
+@pytest.mark.parametrize(
+    "shown", ["box.innerHTML += e.message;", "const {message} = e; alert(message);", "const [first] = e; alert(first);"]
+)
+def test_the_error_is_followed_onto_the_screen(shown):
+    assert "raw-error-on-screen" in [rule for rule, _ in rules(js(f"try {{ a() }} catch (e) {{ {shown} }}"))]
+
+
+def test_a_stack_trace_written_into_a_text_is_not_printed():
+    found = java("try { a(); } catch (Exception e) { e.printStackTrace(new PrintWriter(w)); keep(w); }")
+    assert (rules(found), found.places) == ([], [])
+
+
+def test_only_package_names_below_the_folder_scanned_are_read(tmp_path):
+    project = tmp_path / "src/java/app"
+    for folder in ("build", "src/main/java/org/node_modules"):
+        (project / folder).mkdir(parents=True)
+    assert scan(project).skipped_folders == ["build", "src/main/java/org/node_modules"]
 
 
 def test_a_java_package_named_build_is_read(tmp_path):

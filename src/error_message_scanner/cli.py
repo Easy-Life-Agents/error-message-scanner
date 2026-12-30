@@ -81,7 +81,8 @@ def main(argv: list[str] | None = None) -> int:
             for problem in result.problems:
                 print(f"NOT CHECKED: {output.clean(problem)}", file=sys.stderr)
             for path in result.partly_read:
-                print(f"Read only in part, the syntax was not understood: {output.clean(path)}", file=sys.stderr)
+                shown = output.clean(path)
+                print(f"Read only in part, the syntax was not understood or nests too deep: {shown}", file=sys.stderr)
             if result.nothing_read:
                 print("No code was checked: none of it is in a language asked for and read here.", file=sys.stderr)
             return 2 if unfinished(result) else 0

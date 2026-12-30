@@ -91,6 +91,11 @@ class JavaPack(CurlyPack):
     def visit_call(self, node: Node, state: State) -> None:
         shown = node.child_by_field_name("object")
         if text_of(node.child_by_field_name("name")) == "printStackTrace" and shown is not None:
+            given = self.arguments(node.child_by_field_name("arguments")).positional
+            if given and text_of(given[0]) not in ("System.err", "System.out"):
+                # Written into a text that the code goes on to use.
+                state.note_error_use()
+                return
             # It prints the error and nothing about what the program was doing.
             rule = state.rules.find_call("", "printStackTrace", Arguments([], {}, ""))
             if rule is not None:

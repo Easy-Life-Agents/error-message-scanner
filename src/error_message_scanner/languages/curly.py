@@ -6,7 +6,7 @@ import re
 
 from tree_sitter import Node
 
-from ..model import CALLER, Message
+from ..model import CALLER, SCREEN, Message
 from ..rules import CallRule, Rules
 from .base import MAX_DEPTH, RAISED, RAISED_UNREAD, Arguments, LanguagePack, State, line_of, mentions, text_of
 
@@ -14,7 +14,9 @@ ERROR_TYPE = re.compile(r"(Error|Exception|Throwable|Failure)$")
 # A catch that says a whole sentence has told somebody, whatever it was handed to.
 SENTENCE = re.compile(r"[\"'`]+\s*[A-Z][^\s]*\s+\S+\s+\S")
 # The name of a translated text, such as `errors.save_failed`, and not the text.
-TEXT_NAME = re.compile(r"[^\s]*[._{][^\s]*")
+TEXT_NAME = re.compile(r"[^\s._{]*[._{]\S*")
+# Handing one of these to a call clears a message and tells nobody anything.
+NOTHING = re.compile(r"-?[\d.]+|true|false|null|undefined|''|\"\"|``")
 PARENT_MESSAGE = CallRule(names=frozenset(), goes_to=CALLER, text_only=True)
 
 
@@ -41,7 +43,7 @@ class CurlyPack(LanguagePack):
             self._visit_throw(node, state)
         elif node.type == self.created_type:
             self._visit_created(node, state)
-        elif node.type in ("variable_declarator", "assignment_expression"):
+        elif node.type in ("variable_declarator", "assignment_expression", "augmented_assignment_expression"):
             left = node.child_by_field_name("name") or node.child_by_field_name("left")
             right = node.child_by_field_name("value") or node.child_by_field_name("right")
             if left is not None and right is not None:
@@ -62,7 +64,20 @@ class CurlyPack(LanguagePack):
         arguments = self.arguments(node.child_by_field_name("arguments"))
         rule = state.rules.find_call(receiver, name, arguments)
         if rule is not None:
+            self.note_told(arguments, rule, state)
             state.report(node, f"{receiver}.{name}" if receiver else name, rule, arguments, False)
+
+    def note_told(self, arguments: Arguments, rule: CallRule, state: State) -> None:
+        """A catch that shows a text kept elsewhere, such as `alert(messages.failed)`, is not silent."""
+        if state.handler is None or not rule.text_only or rule.goes_to == CALLER:
+            return
+        picked = self.pick(arguments, rule, state.rules)
+        if picked is None:
+            told = bool(arguments.positional) or (rule.goes_to == SCREEN and rule.receiver is not None)
+        else:
+            told = not NOTHING.fullmatch(text_of(picked))
+        if told:
+            state.note_error_use()
 
     def _visit_throw(self, node: Node, state: State) -> None:
         state.note_raise()

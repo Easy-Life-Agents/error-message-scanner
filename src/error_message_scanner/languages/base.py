@@ -18,6 +18,9 @@ MAX_DEPTH = 100
 # A comment starting further right than this stands beside code.
 MAX_INDENT = 500
 MAX_RECEIVER = 5000
+# Names kept for one caught error.
+MAX_NAMES = 200
+NAME = re.compile(r"[\w$]+")
 
 
 def text_of(node: Node | None) -> str:
@@ -80,7 +83,7 @@ def line_of(node: Node) -> int:
 
 
 def mentions(source: str, names: set[str]) -> bool:
-    return any(re.search(rf"(?<![\w$]){re.escape(name)}(?!\w)", source) for name in names)
+    return bool(names) and not names.isdisjoint(NAME.findall(source))
 
 
 @dataclass
@@ -112,6 +115,8 @@ class Above:
 
     node: Node
     above: Above | None
+    # How many calls, assignments and catches this one is inside.
+    nested: int = 0
 
     def nodes(self) -> Iterator[Node]:
         place: Above | None = self
@@ -127,6 +132,7 @@ class LanguagePack:
     function_types: frozenset[str] = frozenset()
     handler_type = ""
     comment_types: frozenset[str] = frozenset({"comment"})
+    nesting_types = frozenset({"arguments", "argument_list", "assignment", "assignment_expression"})
 
     def __init__(self) -> None:
         self._language: Language | None = None
@@ -160,7 +166,7 @@ class LanguagePack:
         if self._language is None:
             self._language = Language(self.grammar())
         tree = Parser(self._language).parse(source)
-        facts = FileFacts(has_syntax_errors=tree.root_node.has_error)
+        facts = FileFacts(partly_read=tree.root_node.has_error)
         # An explicit stack: generated code can nest deeper than Python's own limit.
         stack: list[tuple[Node, Above | None, Function | None, Handler | None]] = [(tree.root_node, None, None, None)]
         comments: list[tuple[Node, Handler | None]] = []
@@ -177,7 +183,14 @@ class LanguagePack:
                 facts.handlers.append(handler)
             self.visit(node, State(self, facts, rules, function, handler, above))
             if node.child_count:
-                here = Above(node, above)
+                nested = above.nested if above is not None else 0
+                if node.type in self.nesting_types or node.type == self.handler_type:
+                    nested += 1
+                if nested > MAX_DEPTH:
+                    # Only generated code goes this deep, and each level repeats the text of those inside it.
+                    facts.partly_read = True
+                    continue
+                here = Above(node, above, nested)
                 stack.extend((child, here, function, handler) for child in reversed(node.children))
         self._read_comments(comments, source, facts)
         return facts
@@ -238,7 +251,8 @@ class State:
     def note_assignment(self, name: str, value: str) -> None:
         """A name set from the caught error stands for that error afterwards."""
         for handler in self._owners(value):
-            handler.error_names.add(name)
+            if len(handler.error_names) < MAX_NAMES:
+                handler.error_names.add(name)
 
     def _owners(self, source: str) -> list[Handler]:
         """The catches whose own error is named in `source`. An inner name hides the same outer one."""

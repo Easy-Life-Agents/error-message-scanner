@@ -55,7 +55,7 @@ def as_text(
     if known:
         lines.append(f"Already in the baseline, not shown: {known}")
     if result.partly_read:
-        lines.append(f"Read only in part, the syntax was not understood: {len(result.partly_read)}")
+        lines.append(f"Read only in part, the syntax was not understood or nests too deep: {len(result.partly_read)}")
         lines += [f"    {clean(path)}" for path in result.partly_read[:10]]
     if result.skipped_folders:
         lines.append(f"Folders left out: {len(result.skipped_folders)} (--format json lists them)")

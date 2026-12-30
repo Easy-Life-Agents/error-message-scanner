@@ -15,6 +15,7 @@ FUNCTIONS = {"arrow_function", "function_expression"}
 # Page text set while an error is handled is a message to a person.
 SHOWN = CallRule(names=frozenset(), goes_to=SCREEN, text_only=True, in_catch=True)
 SHOWN_PROPERTIES = {"textContent", "innerText", "innerHTML"}
+MAX_ARGUMENTS = 10
 MESSAGE_KEYS = {"error", "message", "detail", "msg"}
 
 
@@ -43,8 +44,12 @@ class JavaScriptPack(CurlyPack):
         call = above.above.node
         name = self.split(call)[1] if call.type == self.call_type else ""
         position = {"catch": 0, "then": 1}.get(name)
-        given = self.arguments(above.node).positional
-        return position is not None and len(given) > position and given[position] == node
+        if position is None:
+            return False
+        # Only the first few: a call may be given a great many.
+        first = [above.node.named_child(i) for i in range(min(above.node.named_child_count, MAX_ARGUMENTS))]
+        given = [c for c in first if c is not None and c.type not in self.comment_types]
+        return len(given) > position and given[position] == node
 
     def read_function(self, node: Node, above: Above | None) -> Function | None:
         name = node.child_by_field_name("name")
@@ -114,10 +119,15 @@ class JavaScriptPack(CurlyPack):
 
     def visit_assignment(self, node: Node, left: Node, right: Node, state: State) -> None:
         super().visit_assignment(node, left, right, state)
+        if left.type in ("object_pattern", "array_pattern"):
+            for name in self._names(left):
+                state.note_assignment(name, text_of(right))
         if left.type == "member_expression":
             name = text_of(left.child_by_field_name("property"))
             if name in SHOWN_PROPERTIES:
-                state.report(node, name, SHOWN, Arguments([right], {}, text_of(right)), False)
+                shown = Arguments([right], {}, text_of(right))
+                self.note_told(shown, SHOWN, state)
+                state.report(node, name, SHOWN, shown, False)
 
     def split(self, node: Node) -> tuple[str, str]:
         function = node.child_by_field_name("function")
