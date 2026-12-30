@@ -11,8 +11,6 @@ import stat
 import threading
 from collections import Counter
 from collections.abc import Iterator
-from concurrent.futures import Future, ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cache
@@ -23,6 +21,7 @@ from .findings import find
 from .languages import BY_EXTENSION, PACKS
 from .model import NOT_JUDGED, Finding, MessageEntry
 from .rules import load_rules
+from .workers import TOO_SLOW, run
 
 SKIPPED_FOLDERS = {
     "venv", "env", "node_modules", "vendor", "bower_components", "__pycache__",
@@ -50,7 +49,6 @@ INTERPRETERS = {
 EXAMPLES = 5
 MAX_BYTES = 2_000_000
 PARALLEL_FROM = 200
-JOBS_TOGETHER = 16
 # Processor time for one file. Ordinary files take a fraction of a second.
 MAX_SECONDS = 60
 # What a whole scan may keep, in characters, so that many odd files cannot fill the memory together.
@@ -132,6 +130,12 @@ def _rules(names: tuple[str, ...]):
 def language_of(file: Path) -> str | None:
     """The language of a file, from its extension or its first line. None when it is not code."""
     suffix = file.suffix.lower()
+    if suffix == ".ts":
+        with file.open("rb") as opened:
+            first = opened.read(200)
+        # Videos and Qt's translations have the same extension.
+        if b"\0" in first or first.lstrip(b"\xef\xbb\xbf \r\n\t").startswith((b"<?xml", b"<!DOCTYPE TS")):
+            return None
     if suffix in BY_EXTENSION:
         return BY_EXTENSION[suffix].name
     if suffix in UNCHECKED:
@@ -191,17 +195,23 @@ def _time_limit() -> Iterator[None]:
 
 
 def _scan_file(job: Job) -> FileResult:
-    full, shown, frameworks, language, keep_messages = job
     try:
         with _time_limit():
-            result = scan_source(shown, read_file(full, MAX_BYTES), frameworks, language)
+            return _scan_file_apart(job)
+    except _TooSlow:
+        return _lost(job, TOO_SLOW)
+
+
+def _scan_file_apart(job: Job) -> FileResult:
+    """Scans one file. The time limit is kept by whoever calls this."""
+    full, shown, frameworks, language, keep_messages = job
+    try:
+        result = scan_source(shown, read_file(full, MAX_BYTES), frameworks, language)
         if not keep_messages:
             result.messages = []
         return result
     except OSError as error:
         return FileResult(shown, problem=f"{shown}: could not be read ({error.strerror})")
-    except _TooSlow:
-        return FileResult(shown, problem=f"{shown}: stopped after {MAX_SECONDS} seconds")
     except Exception as error:  # noqa: BLE001 - one odd file must not end the scan, and it is named
         return FileResult(shown, problem=f"{shown}: could not be checked ({type(error).__name__}: {error})")
 
@@ -236,47 +246,11 @@ def _inside_drupal(path: Path) -> bool:
     return False
 
 
-def _scan_files(jobs: list[Job]) -> list[FileResult]:
-    return [_scan_file(job) for job in jobs]
-
-
-@contextmanager
-def _only_installed_code() -> Iterator[None]:
-    """Keeps the folder being scanned off the import path of the processes started here.
-
-    They start with `python -c`, which would run a `multiprocessing` folder found there.
-    """
-    before = os.environ.get("PYTHONSAFEPATH")
-    os.environ["PYTHONSAFEPATH"] = "1"
-    try:
-        yield
-    finally:
-        if before is None:
-            del os.environ["PYTHONSAFEPATH"]
-        else:
-            os.environ["PYTHONSAFEPATH"] = before
-
-
-def _scan_together(work: list[Job], workers: int) -> Iterator[FileResult]:
-    """Scans with several processes. When one is stopped from outside, the files it leaves are named."""
-    parts = [work[i : i + JOBS_TOGETHER] for i in range(0, len(work), JOBS_TOGETHER)]
-    with _only_installed_code(), ProcessPoolExecutor(workers) as pool:
-        waiting: list[tuple[list[Job], Future | None]] = []
-        for part in parts:
-            try:
-                waiting.append((part, pool.submit(_scan_files, part)))
-            except BrokenProcessPool:
-                waiting.append((part, None))
-        for place, (part, future) in enumerate(waiting):
-            # Results already used are let go of.
-            waiting[place] = (part, None)
-            try:
-                if future is None:
-                    raise BrokenProcessPool
-                yield from future.result()
-            except BrokenProcessPool:
-                for _, shown, *_ in part:
-                    yield FileResult(shown, problem=f"{shown}: the scan ran out of memory or was stopped")
+def _lost(job: Job, why: str) -> FileResult:
+    shown = job[1]
+    if why == TOO_SLOW:
+        return FileResult(shown, problem=f"{shown}: stopped after {MAX_SECONDS} seconds")
+    return FileResult(shown, problem=f"{shown}: could not be checked (its parser crashed or ran out of memory)")
 
 
 def _is_java_package(root: Path, folder: Path, name: str) -> bool:
@@ -292,11 +266,15 @@ def _is_java_package(root: Path, folder: Path, name: str) -> bool:
 
 def scan(
     root: Path, exclude: list[str] | None = None, jobs: int | None = None, all_messages: bool = False,
-    languages: list[str] | None = None,
+    languages: list[str] | None = None, apart: bool = False,
 ) -> ScanResult:
     """Scans a folder or one file. The code scanned is read and never run.
 
     `languages` keeps only the languages named, and None keeps them all.
+    `apart` reads the files in other processes, however few there are, so that
+    one written to crash its parser cannot end this one. Many files are always
+    read that way unless `jobs` is 1. A program that asks for it needs the
+    usual `if __name__ == "__main__":`.
     """
     result = ScanResult()
     work: list[Job] = []
@@ -378,8 +356,9 @@ def scan(
     if any(job[2] for job in work):
         result.frameworks.append("Drupal")
     workers = jobs or min(4, os.cpu_count() or 1)
-    if workers > 1 and len(work) >= PARALLEL_FROM:
-        files = _scan_together(work, workers)
+    many = len(work) >= PARALLEL_FROM
+    if work and (apart or (many and workers > 1)):
+        files = run(_scan_file_apart, work, workers if many else 1, MAX_SECONDS, _lost)
     else:
         files = (_scan_file(job) for job in work)
     found = 0

@@ -7,6 +7,7 @@ from bisect import bisect_left
 
 from ..model import FileFacts, Handler
 from ..rules import Rules
+from .base import ACCEPT
 from .javascript import JavaScriptPack
 from .twig import MARK, MAX_BROKEN, STRING, TAG, Gathered, Piece, Template, TwigPack, _unquote
 from .typescript import TypeScriptPack
@@ -15,9 +16,10 @@ BEGINS = re.compile(r"<!--|<(?=(script|style)\b)|\{", re.IGNORECASE)
 TYPED = re.compile(r"""\blang\s*=\s*["']?(ts|typescript)\b""", re.IGNORECASE)
 # What decides where an expression ends. A slash after one of these signs begins a pattern.
 IN_CODE = re.compile(
-    rf"{STRING}|//[^\n]*|/\*.*?\*/|(?<=[(,=:\[!&|?{{;])\s*/(?![*/])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.){{0,80}}+\]){{1,200}}+/|/\*|[`{{}}'\"]",
+    rf"{STRING}|//[^\n]*|/\*.*?\*/|(?:(?<=[(,=:\[!&|?{{;>])|(?<=return))\s*/(?![*/])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.){{0,80}}+\]){{1,200}}+/|/\*|[`{{}}'\"]",
     re.DOTALL,
 )
+TAG_WORD = re.compile(r"\s*[#:@](else\s+if\b|\w+)")
 CLOSING = re.compile(r"/[a-z]+\s*+\}")
 IN_TEXT = re.compile(r"\\.|`|\$\{", re.DOTALL)
 HAS_FUNCTION = re.compile(r"=>|\bfunction\b")
@@ -25,6 +27,11 @@ HAS_FUNCTION = re.compile(r"=>|\bfunction\b")
 TRANSLATES = re.compile(rf"(?<![\w$])(?:\$?\w+\.)?\$?(?:t|_)\(\s*+({STRING})(?:\s*+\))?", re.DOTALL)
 OPENS = {"if": "if", "each": "for", "await": "if", "key": "if"}
 CLOSES = {"if": "endif", "each": "endfor", "await": "endif", "key": "endif"}
+# What stands between the word and the end of a tag that may hold a function: `{#each list as item}`.
+HELD = {
+    "each": re.compile(r"(.*)\sas\s", re.DOTALL), "await": re.compile(r"(.*?)(?:\s(?:then|catch)\b[^()]*)?$", re.DOTALL)
+}
+SHORT_CATCH = re.compile(r"\{#await\b.*\scatch\b\s*([\w$]*)\s*\}", re.DOTALL)
 CATCHES = re.compile(r"catch\b\s*([\w$]*)")
 NOTHING = re.compile(r"(?:\s|<!--.{0,2000}?-->)*+", re.DOTALL)
 
@@ -89,8 +96,19 @@ class Component(Template):
         closing = re.compile(rf"</{name}", re.IGNORECASE).search(self.source, tag.end())
         return closing.start() if closing else len(self.source)
 
+    def _note_function(self, start: int, end: int) -> None:
+        """Keeps the code of a tag such as `{#if list.some((a) => a.b)}` to be read as script."""
+        word = TAG_WORD.match(self.source, start + 1, end - 1)
+        place = word.end() if word else start + 1
+        held = HELD.get(word.group(1) if word else "")
+        inside = held.match(self.source, place, end - 1) if held else None
+        until = inside.end(1) if inside else end - 1
+        if HAS_FUNCTION.search(self.source, place, until):
+            self.functions.append((place, until))
+
     def _piece(self, start: int, end: int, at: int) -> Piece:
         body = self.source[start + 1 : end - 1].strip()
+        self._note_function(start, end)
         kind = "{{"
         if body[:1] in ("#", ":", "/"):
             word, _, rest = body[1:].partition(" ")
@@ -107,7 +125,6 @@ class Component(Template):
             word, _, rest = body[1:].partition(" ")
             kind, body = ("{{", rest.strip()) if word == "html" else ("{#", "")
         elif HAS_FUNCTION.search(body):
-            self.functions.append((start + 1, end - 1))
             kind, body = "{#", ""
         return Piece(kind, body, start, end, at)
 
@@ -117,6 +134,11 @@ class Component(Template):
             if word == "endif" and not self.box.branches:
                 self._finish_catch(piece)
                 return
+        elif self.box is None and word == "if" and (
+            caught := SHORT_CATCH.fullmatch(self.source, piece.start, piece.end)
+        ):
+            self._open_catch(piece, caught.group(1))
+            return
         elif self.box is None and word == "elseif":
             caught = CATCHES.match(piece.body.partition(" ")[2])
             if caught is not None:
@@ -131,6 +153,8 @@ class Component(Template):
             self.line(piece.start), self.source[piece.start : inside if empty else piece.end], None, True, empty,
             technical=True, error_names={name} if name else set(), uses_error=not empty,
         )
+        reason = ACCEPT.search(self.source[piece.end : inside].replace("-->", " ")) if empty else None
+        self.caught.accepted = reason is not None and bool(reason.group(1).strip())
         self.facts.handlers.append(self.caught)
         if empty:
             self.caught = None
@@ -171,11 +195,16 @@ class Component(Template):
         text = TRANSLATES.match(body)
         super()._add_expression(text.group(1) if text is not None else body, gathered)
 
+    def _as_statement(self, start: int, end: int) -> tuple[int, int, str, str]:
+        """How an expression is written as a statement. `{...rest}` is one that only a call can hold."""
+        spread = self.source[start:end].lstrip().startswith("...")
+        return start, end, "f(" if spread else "(", ");"
+
     def _read_scripts(self, pack: JavaScriptPack, rules: Rules) -> None:
         """Reads the scripts and the functions in the markup in one go, each on its own lines."""
         code, line = [], 1
         scripts = [(self.original(start), self.original(end), "", ";") for start, end in self.scripts]
-        for start, end, before, after in sorted(scripts + [(*place, "(", ");") for place in self.functions]):
+        for start, end, before, after in sorted(scripts + [self._as_statement(*place) for place in self.functions]):
             first = self.line(start)
             code.append("\n" * (first - line) + before + self.source[start:end] + after)
             line = first + self.source.count("\n", start, end)

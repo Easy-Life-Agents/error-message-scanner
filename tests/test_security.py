@@ -1,15 +1,15 @@
 """Code that somebody wrote to run, stop, fill or fool the scan."""
 
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 import pytest
 
-from error_message_scanner import baseline
+from error_message_scanner import baseline, workers
 from error_message_scanner import scan as scan_module
 from error_message_scanner.cli import main
 from error_message_scanner.output import clean
@@ -111,18 +111,78 @@ def test_a_scan_that_finds_too_much_names_what_it_left(tmp_path, monkeypatch):
     assert result.problems == [f"b.py: {scan_module.TOO_MUCH}"]
 
 
-def _end_at_once(jobs):
-    os._exit(1)
+CRASHES = "{a:" * 100_000
 
 
-def test_a_process_that_dies_does_not_end_the_scan(tmp_path, monkeypatch):
-    for number in range(scan_module.PARALLEL_FROM):
-        (tmp_path / f"a{number}.py").write_text("x = 1\n")
-    monkeypatch.setattr(scan_module, "_scan_files", _end_at_once)
-    monkeypatch.syspath_prepend(str(Path(__file__).parent))
-    result = scan(tmp_path, jobs=2)
-    assert len(result.problems) == scan_module.PARALLEL_FROM
-    assert "ran out of memory or was stopped" in result.problems[0]
+@pytest.mark.parametrize("others", [1, scan_module.PARALLEL_FROM])
+def test_a_file_that_crashes_its_parser_is_the_only_one_lost(tmp_path, others):
+    (tmp_path / "b.ts").write_text(CRASHES)
+    for number in range(others):
+        (tmp_path / f"a{number}.py").write_text("try:\n    f()\nexcept Exception:\n    pass\n")
+    done = command(tmp_path, "--format", "json")
+    assert done.returncode == 2, done.stderr
+    shown = json.loads(done.stdout)
+    assert len(shown["findings"]) == others
+    assert shown["problems"] == ["b.ts: could not be checked (its parser crashed or ran out of memory)"]
+
+
+def _busy(number):
+    if number == 3:
+        # One long step inside a C program, which no Python code can interrupt.
+        pow(7, 10**8)
+    return number
+
+
+def _lost(number, why):
+    return number, why
+
+
+@pytest.mark.parametrize("method", ["fork", "forkserver", "spawn"])
+def test_work_that_never_ends_is_stopped(method, monkeypatch):
+    if method not in multiprocessing.get_all_start_methods():
+        pytest.skip("not on this system")
+    monkeypatch.setattr(workers, "_context", lambda: multiprocessing.get_context(method))
+    begun = time.monotonic()
+    assert list(workers.run(_busy, list(range(40)), 2, 1, _lost)) == [
+        (n, workers.TOO_SLOW) if n == 3 else n for n in range(40)
+    ]
+    assert time.monotonic() - begun < 20
+
+
+def test_work_is_done_here_when_no_process_can_start(monkeypatch):
+    class Refused:
+        def get_start_method(self):
+            return "spawn"
+
+        def Pipe(self):  # noqa: N802
+            return multiprocessing.Pipe()
+
+        def Process(self, **_):  # noqa: N802
+            class Process:
+                def start(self):
+                    raise BlockingIOError
+
+            return Process()
+
+    monkeypatch.setattr(workers, "_context", Refused)
+    assert list(workers.run(str, [1, 2, 3], 2, 5, _lost)) == ["1", "2", "3"]
+
+
+def test_scans_side_by_side_put_the_import_setting_back(monkeypatch):
+    monkeypatch.setenv("PYTHONSAFEPATH", "")
+    first, second = workers.only_installed_code(), workers.only_installed_code()
+    first.__enter__()
+    second.__enter__()
+    first.__exit__(None, None, None)
+    assert os.environ["PYTHONSAFEPATH"] == "1"
+    second.__exit__(None, None, None)
+    assert os.environ["PYTHONSAFEPATH"] == ""
+
+
+def test_hidden_commands_count_towards_the_limit():
+    code = "cp $( ( " * 50 + "'" + "x" * 1_800_000 + "'" + " ) ) b 2>/dev/null; c" * 50
+    found = scan_source("a.sh", code.encode())
+    assert sum(len(f.source) for f in found.findings) < 15_000_000
 
 
 def _pipe(path):
@@ -193,6 +253,45 @@ def test_a_name_that_is_not_utf_8_still_gives_readable_json(tmp_path, capsys):
     assert json.loads(written)["findings"][0]["path"] == "a\\xff.py"
 
 
+def test_a_baseline_only_takes_the_place_of_an_ordinary_file(tmp_path, capsys):
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    assert main([str(tmp_path), "--write-baseline", str(pipe)]) == 2
+    assert pipe.is_fifo()
+    assert "not an ordinary file" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs a user without all rights")
+def test_a_baseline_respects_the_rights_of_the_file(tmp_path, capsys):
+    folder = tmp_path / "kept"
+    folder.mkdir()
+    file = folder / "errors.json"
+    file.write_text("old")
+    file.chmod(0o444)
+    assert main([str(tmp_path), "--write-baseline", str(file)]) == 2
+    assert file.read_text() == "old"
+    assert "Permission denied" in capsys.readouterr().err
+    file.chmod(0o644)
+    folder.chmod(0o555)
+    try:
+        baseline.write(file, [])
+        assert baseline.read(file) == set()
+    finally:
+        folder.chmod(0o755)
+
+
+def test_a_baseline_handed_over_by_the_shell(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    given = json.dumps({"version": 1, "findings": []})
+    assert command(tmp_path, "--baseline", "/dev/stdin", input=given).returncode == 0
+
+
+def test_a_closed_output_is_explained(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(sys, "stdout", None)
+    assert main([str(tmp_path)]) == 2
+    assert "the output is closed" in capsys.readouterr().err
+
+
 def test_build_servers_are_given_no_commands():
     assert clean("::error file=x::a.py") == ": :error file=x::a.py"
     assert clean("see ##vso[task.setvariable]x and ##[error]") == "see # #vso[task.setvariable]x and # #[error]"
@@ -217,7 +316,7 @@ def test_a_locked_folder_is_named(tmp_path, capsys):
 
 
 @pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs a disk that is always full")
-@pytest.mark.parametrize("more", [[], ["--format", "json"], ["--write-baseline", "errors.json"]])
+@pytest.mark.parametrize("more", [[], ["--format", "json"], ["--write-baseline", "errors.json"], ["--help"]])
 def test_a_full_disk_is_explained(tmp_path, more):
     (tmp_path / "a.py").write_text("x = 1\n")
     with open("/dev/full", "w") as full:

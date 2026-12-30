@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import tempfile
@@ -37,18 +38,39 @@ def write(path: Path, findings: list[Finding]) -> None:
 
 def _replace(path: Path, text: str) -> None:
     """Writes beside the old file and then takes its place, so it is never left half written."""
-    descriptor, beside = tempfile.mkstemp(prefix=".baseline-", dir=path.parent)
+    there = path.exists()
+    if there and not path.is_file():
+        raise OSError(errno.EINVAL, "it is not an ordinary file")
+    if there and not os.access(path, os.W_OK):
+        raise OSError(errno.EACCES, os.strerror(errno.EACCES))
+    try:
+        descriptor, beside = tempfile.mkstemp(prefix=".baseline-", dir=path.parent)
+    except OSError:
+        if not there:
+            raise
+        # The file may be written and its folder may not.
+        _write_in_place(path, text)
+        return
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as opened:
             opened.write(text)
         # A new file gets the rights any other would, and not the private ones of a temporary file.
         mask = os.umask(0)
         os.umask(mask)
-        os.chmod(beside, path.stat().st_mode & 0o777 if path.exists() else 0o666 & ~mask)
+        os.chmod(beside, path.stat().st_mode & 0o777 if there else 0o666 & ~mask)
         os.replace(beside, path)
-    except BaseException:
+    except BaseException as error:
         os.unlink(beside)
-        raise
+        # A file mounted into a container cannot be replaced, only written.
+        if not (there and isinstance(error, OSError) and error.errno in (errno.EBUSY, errno.EXDEV, errno.EPERM)):
+            raise
+        _write_in_place(path, text)
+
+
+def _write_in_place(path: Path, text: str) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(descriptor, "w", encoding="utf-8") as opened:
+        opened.write(text)
 
 
 def read(path: Path) -> set[str]:

@@ -120,7 +120,10 @@ class JavaScriptPack(CurlyPack):
     def _extends_error(state: State) -> bool:
         owner = state.above.owner if state.above is not None else None
         heritage = next((c for c in owner.named_children if c.type == "class_heritage"), None) if owner else None
-        return heritage is not None and bool(re.match(r"extends\s+[\w$.]*(Error|Exception)\b", text_of(heritage)))
+        parent = heritage.named_children[0] if heritage is not None and heritage.named_children else None
+        if parent is not None and parent.type == "extends_clause":
+            parent = parent.child_by_field_name("value")
+        return parent is not None and bool(re.search(r"(Error|Exception)$", text_of(parent)))
 
     def visit_assignment(self, node: Node, left: Node, right: Node, state: State) -> None:
         super().visit_assignment(node, left, right, state)

@@ -14,6 +14,12 @@ from .base import MAX_DEPTH, Above, Arguments, LanguagePack, State, line_of, tex
 SPEAKS = {"echo", "printf", "print", "cat"}
 TESTS = {"[", "test", "[["}
 STOPS = {"exit", "return"}
+BRANCHES = {"else_clause", "elif_clause"}
+# A test of what an earlier command gave, or of how many failed. That one has said what went wrong.
+TESTS_RESULT = re.compile(
+    r"\$\?|\$\{?(?!E?UID\b)[A-Za-z_]\w*\}?[\"']?\s*(?:-ne|-gt|-eq|-ge|-lt|!=|==?)\s*[\"']?[01]\b"
+)
+MAX_TEST = 1000
 SAID = CallRule(names=frozenset(), goes_to=CONSOLE)
 STOPPED = CallRule(names=frozenset(), goes_to=CONSOLE, message=None)
 # Text sent to the error output that says something failed. Progress is often sent there too.
@@ -84,7 +90,9 @@ class ShellPack(LanguagePack):
             elif child.is_named and child.type not in self.comment_types:
                 (conditions if in_condition else body).append(child)
         if conditions and all(self._only_tests(c) for c in conditions):
-            self._visit_silent_stop(body, state)
+            self._visit_silent_stop([c for c in body if c.type not in BRANCHES], state)
+            if body and body[-1].type == "else_clause" and not any(c.type == "elif_clause" for c in body):
+                self._visit_silent_stop([c for c in body[-1].named_children if c.type not in self.comment_types], state)
         spoken: list[Node] = []
         for place, child in enumerate(body):
             if self._speaks(child, state.rules):
@@ -92,10 +100,10 @@ class ShellPack(LanguagePack):
                 continue
             self._finish(spoken, self._stops(child), state)
             spoken = []
-            following = body[place + 1] if place + 1 < len(body) else None
+            following = body[place + 1] if place + 1 < len(body) and body[place + 1].type not in BRANCHES else None
             if child.type == "list":
                 self._visit_list(child, state)
-            elif place in background or child.type != "redirected_statement":
+            elif place in background or not self._redirects(child):
                 continue
             elif not self._is_result(node, following, state):
                 self._visit_hidden(child, child, state)
@@ -114,9 +122,11 @@ class ShellPack(LanguagePack):
     def _visit_silent_stop(self, body: list[Node], state: State) -> None:
         """An exit decided by a test, where nothing here or in the test could have said why."""
         stop = next((c for c in body if self._stops(c) and self._name(self._command(c)) == "exit"), None)
-        quiet = {"else_clause", "elif_clause", "variable_assignment"}
-        if stop is not None and all(c == stop or c.type in quiet for c in body):
+        if stop is not None and all(c == stop or c.type == "variable_assignment" for c in body):
             code = text_of(self._command(stop).children_by_field_name("argument")[0])[:20]
+            if "$" in code:
+                # It passes on what another command gave.
+                return
             state.report(stop, "exit " + code, STOPPED, Arguments([], {}, ""), False)
 
     def _finish(self, spoken: list[Node], stops: bool, state: State) -> None:
@@ -154,9 +164,9 @@ class ShellPack(LanguagePack):
         if self._name(command) not in SPEAKS:
             return self._is_reporter(command, rules)
         if self._name(command) == "cat":
-            return any(c.type == "heredoc_redirect" for c in node.named_children)
+            return node.type != "command" and any(c.type == "heredoc_redirect" for c in node.named_children)
         # Printed into a file or another command, it is not said to anybody.
-        return all(self._to_errors(node) for c in node.named_children if c.type == "file_redirect")
+        return self._to_errors(node) or not self._redirects(node)
 
     @staticmethod
     def _command(node: Node | None) -> Node | None:
@@ -169,16 +179,20 @@ class ShellPack(LanguagePack):
         return text_of(command.child_by_field_name("name")) if command is not None else ""
 
     @staticmethod
-    def _to_errors(node: Node) -> bool:
-        waiting = list(node.named_children) if node.type == "redirected_statement" else []
-        for redirect in waiting:
-            if redirect.type == "heredoc_redirect":
-                waiting += [c for c in redirect.named_children if c.type == "file_redirect"]
-            elif redirect.type == "file_redirect" and re.fullmatch(
-                r"1?>>?\s*(&\s*2|/dev/stderr|/dev/fd/2)", text_of(redirect)[:40]
-            ):
-                return True
-        return False
+    def _redirects(node: Node) -> list[str]:
+        """Where a command's output goes. `>&2 echo text` keeps it in the command, `echo text >&2` around it."""
+        held = list(node.named_children) if node.type in ("redirected_statement", "command") else []
+        body = node.child_by_field_name("body") if node.type == "redirected_statement" else None
+        if body is not None and body.type == "command":
+            held = [*body.named_children, *held]
+        found = []
+        for child in held:
+            inside = child.named_children if child.type == "heredoc_redirect" else (child,)
+            found += [" ".join(text_of(c)[:MAX_TEST].split()) for c in inside if c.type == "file_redirect"]
+        return found
+
+    def _to_errors(self, node: Node) -> bool:
+        return any(re.fullmatch(r"1?>>?\s*(&\s*2|/dev/stderr|/dev/fd/2)", to) for to in self._redirects(node))
 
     def _stops(self, node: Node) -> bool:
         """True for `exit 1`, and not for `exit` or `exit 0`."""
@@ -209,7 +223,8 @@ class ShellPack(LanguagePack):
             return False
         if node.type in ("list", "negated_command"):
             return all(self._only_tests(c, depth + 1) for c in node.named_children)
-        return node.type == "test_command" or self._name(self._command(node)) in TESTS
+        is_test = node.type == "test_command" or self._name(self._command(node)) in TESTS
+        return is_test and not TESTS_RESULT.search(text_of(node)[:MAX_TEST])
 
     # What a script hides
 
@@ -223,6 +238,8 @@ class ShellPack(LanguagePack):
             name = text_of(given[0]) if given and not text_of(given[0]).startswith("-") else name
         if command is None or name in QUIET_USE or name in SPEAKS or name in TESTS or not self._hides_errors(node):
             return
+        if not state.facts.has_room(shown.end_byte - shown.start_byte):
+            return
         state.facts.suppressions.append(
             Suppression(
                 line_of(node), text_of(shown), state.function,
@@ -232,21 +249,42 @@ class ShellPack(LanguagePack):
             )
         )
 
-    @staticmethod
-    def _hides_errors(node: Node) -> bool:
-        redirects = [" ".join(text_of(c).split()) for c in node.named_children if c.type == "file_redirect"]
+    def _hides_errors(self, node: Node) -> bool:
+        redirects = self._redirects(node)
         if any(HIDDEN.search(r) for r in redirects):
             return True
         thrown = next((i for i, r in enumerate(redirects) if re.fullmatch(r"1?>>?\s*/dev/null", r)), None)
         return thrown is not None and any(re.fullmatch(r"2>\s*&\s*1", r) for r in redirects[thrown + 1 :])
 
-    @staticmethod
-    def _is_result(block: Node, following: Node | None, state: State) -> bool:
+    def _is_result(self, block: Node, following: Node | None, state: State) -> bool:
         """True when the next line reads the exit code, or the command is the last and gives its own to the caller."""
         if following is not None:
-            return "$?" in text_of(following)[:500]
-        around = state.above.node if state.above is not None else None
-        return block.type == "subshell" or (around is not None and around.type == "function_definition")
+            command = self._command(following)
+            passed_on = self._name(command) in STOPS and not command.children_by_field_name("argument")
+            return passed_on or "$?" in text_of(following)[:500]
+        # From the inside out: the last line of a branch gives the result of the whole `if`.
+        around = state.above
+        for _ in range(MAX_DEPTH):
+            if block.type == "subshell":
+                return True
+            if around is None or block.type == "do_group":
+                return False
+            outer, around = around.node, around.above
+            if outer.type not in BLOCKS and outer.type not in ("case_statement", "redirected_statement"):
+                # A function, a condition, a `$( )` or a list, each of which uses the result.
+                return True
+            if block.type == "compound_statement" and outer.type in ("if_statement", "elif_clause"):
+                return True
+            alternative = block.type in BRANCHES or block.type == "case_item"
+            if not alternative and outer.type != "redirected_statement":
+                last = next(
+                    (c for c in reversed(outer.children)
+                     if c.is_named and c.type not in self.comment_types and c.type not in BRANCHES), None,
+                )
+                if last != block:
+                    return False
+            block = outer
+        return True
 
     # What a message holds
 

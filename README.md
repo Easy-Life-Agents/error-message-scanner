@@ -14,8 +14,8 @@ It only reads the code. It never runs it, changes it or sends it anywhere.
 |---|---|
 | Python | `logging`, FastAPI, Django messages |
 | PHP | PSR-3 loggers, `trigger_error`, Drupal |
-| JavaScript | `console`, `alert`, promises, Express, page text set in a `catch` |
-| TypeScript | All that JavaScript has, in `.ts` and `.tsx`, and RxJS `catchError` |
+| JavaScript | `console`, `alert`, promises, RxJS `catchError`, Express, page text set in a `catch` |
+| TypeScript | All that JavaScript has, in `.ts` and `.tsx` |
 | Java | SLF4J, Log4j, `java.util.logging`, Spring, Android `Log` and `Toast` |
 | Twig | Translated text, error boxes, `ignore missing`, JavaScript in a `<script>` |
 | HTML | Error boxes and scripts, also in pages with Jinja or Django marks |
@@ -37,6 +37,9 @@ Twig is read. HTML and Svelte are read in the same way, and their scripts as Jav
 A shell script has no catch. There the scanner looks for a command whose error text is thrown away and whose result
 nothing checks, and for a test that ends the script without a word. A script that runs another command and stops when
 it fails is left alone, because that command has said what went wrong. Zsh is not read.
+
+A few correct lines are newer than the parsers, such as `export type * from './a'` in TypeScript. A file with one is
+still read and is named as read only in part. `--allow-partial` accepts it.
 
 ## Install
 
@@ -135,7 +138,8 @@ Record what is there today, then see only what is new:
 
 The code is only read, but it can be written to slow a scan down or to fool whoever reads the report.
 
-- A file larger than 2 MB is not read. One that takes more than a minute is stopped. Both are named as not checked.
+- A file larger than 2 MB is not read. One that takes more than a minute, or that crashes its parser, is
+  given up. Each is named as not checked, and the other files are still read.
 - What one file and one whole scan can add to a report is limited, and the report says when that happens.
 - The JSON holds pieces of the source as they are, which can include a password written in the code, or HTML. Escape
   every value before you show it on a page, and keep the report as private as the code.

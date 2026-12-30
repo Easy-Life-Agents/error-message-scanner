@@ -47,6 +47,22 @@ def test_a_type_before_a_value_is_read(extension):
     assert not scan_source(f"a.{extension}", b"const a = <string>b;").partly_read
 
 
+@pytest.mark.parametrize(
+    "parent, is_error",
+    [("Error", True), ("base().Error", True), ("a.MyException<T>", True),
+     ("Foo.Error.Bar", False), ("ErrorList", False)],
+)
+def test_which_classes_are_errors(parent, is_error):
+    found_rules = rules("a.ts", f"class A extends {parent} {{ constructor() {{ super('Failed'); }} }}")
+    assert found_rules == (["vague-message"] if is_error else [])
+
+
+@pytest.mark.parametrize("content", [b"<?xml version='1.0'?><TS/>", b"\xef\xbb\xbf<!DOCTYPE TS><TS/>", b"G\x00\x01"])
+def test_other_files_named_ts_are_left_alone(tmp_path, content):
+    (tmp_path / "a.ts").write_bytes(content)
+    assert language_of(tmp_path / "a.ts") is None
+
+
 def test_elements_are_read_in_tsx():
     result = scan_source("a.tsx", b"const A = () => { try { x() } catch {} return <p>{a as string}</p> }")
     assert [f.rule for f in result.findings] == ["silent-catch"]
@@ -69,6 +85,32 @@ def test_html_boxes_and_scripts():
 <div role="alert"></div>"""
     assert found("a.html", code) == [(1, "vague-message"), (2, "silent-catch")]
     assert not scan_source("a.html", code.encode()).partly_read
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [
+        ('<div class="alert alert-success" role="alert">Your changes are saved</div>', []),
+        ('<div class="alert alert-info" role="alert">Something went wrong</div>', ["vague-message"]),
+        ('<div class="alert alert-danger" role="alert">Your changes are lost</div>', ["vague-message"]),
+        ('<span class="error">*</span><label class="error">Name</label>', []),
+        ('<span class="error">Failed</span>', ["vague-message"]),
+        ("<div role=alert>{{ 'errors.failed' | translate }}</div>", []),
+        ("<div role=alert>{{#if a}}Failed{{else}}Failed{{/if}}{{! remark }}</div>", ["vague-message"]),
+    ],
+)
+@pytest.mark.parametrize("path", ["a.html"])
+def test_html_boxes(path, code, expected):
+    assert rules(path, code) == expected
+
+
+@pytest.mark.parametrize("path", ["a.html", "a.twig", "a.svelte"])
+def test_the_source_of_a_box_after_other_marks(path):
+    mark = "{ a_long_name_here }" if path == "a.svelte" else "{{ a_long_name_here }}"
+    code = f'<p>{mark} {mark}</p>\n<p class="error">\nFailed {mark} x\n</p>'
+    message = scan_source(path, code.encode()).messages[0]
+    assert message.source == code.split("\n", 1)[1]
+    assert message.line == 2
 
 
 @pytest.mark.parametrize("word", ["trans", "translate"])
@@ -108,6 +150,18 @@ def test_svelte_scripts_and_functions_in_the_markup():
         ("{#await p}{:catch e}{#if e.a}<p>Failed</p>{:else}{/if}{/await}", ["vague-message"]),
         ("{#await p}{:catch e}<Shown {e} />{/await}", []),
         ("{#await p}{:then v}{v}{/await}", []),
+        ("{#await p}\n{:catch e}\n  <!-- error-scan: ok shown by the parent -->\n{/await}", []),
+        ("{#await p}\n{:catch e}\n  <!-- error-scan: ok -->\n{/await}", ["silent-catch"]),
+        ("{#await p catch e}<p>Failed</p>{/await}", ["vague-message"]),
+        ("{#await p catch e}{/await}", ["silent-catch"]),
+        ("{#await p then v}{v}{/await}", []),
+        ("<b {...props({ onclick: () => save() })}>x</b>", []),
+        ("<b on:a={() => /[\"']/.test(a)} on:b={() => { return /'/.test(a) }}>x</b>", []),
+        ("{@const f = () => { try { a() } catch (e) {} }}", ["silent-catch"]),
+        ("<b {@attach (n) => { try { a() } catch (e) {} }}>x</b>", ["silent-catch"]),
+        ("{@render f(() => { try { a() } catch (e) {} })}", ["silent-catch"]),
+        ("{#each a.filter((b) => { try { c() } catch (e) {} }) as d}{d}{/each}", ["silent-catch"]),
+        ("{#if a.some((b) => b.c)}{:else if a.some((b) => b.d)}{/if}", []),
         ("{#if a}{:else if b}{/if}{#each a as b}{:else}{/each}{#key a}{/key}{@const a = 1}{@html b}", []),
         ("{$t('Could not save')}", ["weak-message"]),
         ("<div role='alert'>{$i18n.t('Failed')}</div>", ["vague-message"]),
@@ -145,6 +199,7 @@ def test_a_svelte_expression_that_never_ends_is_reported():
     [
         ('echo "Error: failed" >&2', ["vague-message"]),
         ("printf 'failed\\n' 1>&2", ["vague-message"]),
+        ('>&2 echo "Error: failed"', ["vague-message"]),
         ('echo "Failed"\nexit 1', ["vague-message"]),
         ('echo "Saved"\nexit 0', []),
         ('echo "Failed"', []),
@@ -172,7 +227,14 @@ def test_what_a_script_says(code, expected):
         ("[[ -f a ]] || { exit 1; }", True),
         ("if [ -z \"$a\" ]; then exit 2; fi", True),
         ("if a; then b; elif [ c ]; then exit 1; fi", True),
+        ("if [ -f a ]; then b; else exit 1; fi", True),
+        ('[ "$#" -eq 2 ] || exit 1', True),
+        ('[ "$EUID" -ne 0 ] && exit 1', True),
         ("[ -f a ] || exit 0", False),
+        ("make build\nif [ $? -ne 0 ]; then exit 1; fi", False),
+        ('make build\nrc=$?\n[ "$rc" -eq 0 ] || exit "$rc"', False),
+        ('if [ "$failed" -gt 0 ]; then exit 1; fi', False),
+        ('[ -f a ] || exit "$code"', False),
         ("[ -f a ] || exit", False),
         ("cp a b || exit 1", False),
         ("if ! cp a b; then exit 1; fi", False),
@@ -194,6 +256,13 @@ def test_a_script_that_stops_and_says_nothing(code, stops):
         ("cp a b &>/dev/null\nc", True),
         ("cp a b 2>/dev/null || true", True),
         ("sudo cp a b 2> /dev/null || :", True),
+        ("2>/dev/null cp a b\nc", True),
+        ("if a; then cp a b 2>/dev/null; else c; fi\nd", True),
+        ("for a in b; do cp a b 2>/dev/null; done", True),
+        ("f() { if a; then cp a b 2>/dev/null; else c; fi; }", False),
+        ("f() { case $a in b) cp a b 2>/dev/null;; *) c;; esac; }", False),
+        ("f() { cp a b 2>/dev/null; return; }", False),
+        ("if { cp a b 2>/dev/null; }; then c; fi", False),
         ("cp a b >/dev/null\nc", False),
         ("cp a b 2>/dev/null || c", False),
         ("cp a b 2>/dev/null && c", False),

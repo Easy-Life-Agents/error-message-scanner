@@ -77,6 +77,9 @@ def _drop_output() -> None:
 
 def _write(text: str) -> bool:
     """Writes the report. False when it could not be written, which has then been said."""
+    if sys.stdout is None:
+        print("The report could not be written: the output is closed.", file=sys.stderr)
+        return False
     try:
         sys.stdout.write(text)
         sys.stdout.flush()
@@ -94,6 +97,11 @@ def main(argv: list[str] | None = None) -> int:
     """Runs one scan. Code 1 means findings, so a fault in here must not end with it."""
     try:
         return _main(argv)
+    except SystemExit:
+        # The help and the version are printed by then, which can fail as any output can.
+        if not _write(""):
+            return 2
+        raise
     except KeyboardInterrupt:
         print("The scan was stopped before it finished.", file=sys.stderr)
         return 2
@@ -123,7 +131,7 @@ def _main(argv: list[str] | None) -> int:
     try:
         known = baseline.read(options.baseline) if options.baseline else set()
         result = scan(
-            options.path, options.exclude, all_messages=options.all_messages, languages=options.language
+            options.path, options.exclude, all_messages=options.all_messages, languages=options.language, apart=True,
         )
         if options.write_baseline:
             baseline.write(options.write_baseline, result.findings)

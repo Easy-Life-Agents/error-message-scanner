@@ -53,6 +53,16 @@ SAYS_ERROR = re.compile(
 )
 # Longer text is a page of prose, such as a help topic, that may speak of errors.
 MAX_SAID = 300
+# Bootstrap gives `role="alert"` to boxes of every kind.
+OTHER_KIND = re.compile(
+    r"(?:alert|messages?|notice|callout|toast|text|bg)[-_]+(?:success|info|status|primary|secondary|light|dark|warning)",
+    re.IGNORECASE,
+)
+# One word in a box, such as the `*` or the name of a field, says nothing went wrong.
+ONE_WORD = re.compile(r"\W*\w*\W*")
+BAD_WORD = re.compile(r"fail|err|invalid|wrong|denied|missing|unavailable|oops|required|forbidden", re.IGNORECASE)
+# The name of a text kept elsewhere, such as `errors.failed`.
+TEXT_KEY = re.compile(r"[\w-]+(?:[.:][\w-]+)+")
 MAX_EXPRESSION = 2000
 MAX_NAME = 100
 # Opening marks and tags that never end, after which the rest is taken as text.
@@ -106,6 +116,8 @@ class Gathered:
     branches: list[int] = field(default_factory=list)
     # True in a branch that is shown instead of the one this was opened in.
     paused: bool = False
+    # True when only its words can tell that it holds an error.
+    doubtful: bool = False
 
 
 class TwigPack(LanguagePack):
@@ -275,10 +287,10 @@ class Template:
             if name == self.box.tag and not self.box.paused and not tag.group(3).endswith("/"):
                 self.box.depth += -1 if closes else 1
                 if self.box.depth == 0:
-                    self._finish(self.box, tag.end(), "error box")
+                    self._finish(self.box, self.original(tag.end()), "error box", only_errors=self.box.doubtful)
                     self.box = None
         elif not closes and name not in VOID and not tag.group(3).endswith("/") and self._is_error_box(tag):
-            self.box = Gathered(self.original(tag.start()), name)
+            self.box = Gathered(self.original(tag.start()), name, doubtful=self._is_other_kind(tag))
             facts = self.facts
             self.before_box = (tag.end(), index, len(facts.reports), len(facts.suppressions), len(self.scripts))
         return index
@@ -293,6 +305,10 @@ class Template:
         return given.get("role", "").strip().lower() == "alert" or any(
             ERROR_CLASS.fullmatch(name) for name in given.get("class", "").split()
         )
+
+    def _is_other_kind(self, tag: re.Match) -> bool:
+        names = self._attributes(tag).get("class", "").split()
+        return any(OTHER_KIND.fullmatch(n) for n in names) and not any(ERROR_CLASS.fullmatch(n) for n in names)
 
     def _read_piece(self, piece: Piece) -> None:
         self._note_ignored(piece)
@@ -333,6 +349,10 @@ class Template:
             text = STRINGS.match(part)
             if text is not None and FILTERS.fullmatch(part, text.end()):
                 literal = _unquote(text.group())
+                if TEXT_KEY.fullmatch(literal):
+                    gathered.message.add_value(part)
+                    gathered.whole = False
+                    continue
                 gathered.message.add_literal(literal)
                 gathered.message.values += PLACEHOLDER.findall(literal)
             else:
@@ -351,6 +371,8 @@ class Template:
                     begins = self.source.index(piece.body, piece.start)
                 found = Gathered(begins + text.start())
                 literal = _unquote(text.group())
+                if TEXT_KEY.fullmatch(literal):
+                    continue
                 found.message.add_literal(literal)
                 found.message.values += PLACEHOLDER.findall(literal)
                 self._finish(found, begins + translated.end(), "|t", only_errors=True)
@@ -363,6 +385,11 @@ class Template:
             return
         if only_errors and (len(message.literal) > MAX_SAID or not SAYS_ERROR.search(message.literal)):
             return
+        if call == "error box" and not message.values and ONE_WORD.fullmatch(message.literal):
+            if not BAD_WORD.search(message.literal):
+                return
+        if not self.facts.has_room(end - found.start):
+            return
         self.facts.reports.append(
             Report(
                 self.line(found.start), self.source[found.start : end], call, SCREEN, message, False, None, None,
@@ -373,7 +400,9 @@ class Template:
     def _note_ignored(self, piece: Piece) -> None:
         if piece.kind == "{#" or "ignore" not in piece.body:
             return
-        if re.search(r"\bignore(\s+missing\b|_missing\s*[=:]\s*true\b)", STRINGS.sub("''", piece.body)):
+        if re.search(r"\bignore(\s+missing\b|_missing\s*[=:]\s*true\b)", STRINGS.sub("''", piece.body)) and (
+            self.facts.has_room(piece.end - piece.start)
+        ):
             self.facts.suppressions.append(
                 Suppression(
                     self.line(piece.start), self.source[piece.start : piece.end], None,
