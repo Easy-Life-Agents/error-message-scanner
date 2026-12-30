@@ -25,6 +25,9 @@ class CallRule:
     with a number. `listed` says whether the call is an error message at all.
     `needs_level` makes it one only when it is given a level of warning or above.
     `placeholders` counts names such as `%value` in the text as values.
+    `in_catch` is for calls that show any kind of message, so it counts only where
+    an error was caught. `name_is_enough` is for checks on a value, where the
+    value's name alone says what is wrong.
     """
 
     names: frozenset[str]
@@ -40,6 +43,8 @@ class CallRule:
     listed: bool = True
     needs_level: bool = False
     placeholders: bool = False
+    in_catch: bool = False
+    name_is_enough: bool = False
 
     def matches(self, receiver: str, name: str, arguments: ArgumentsAfter) -> bool:
         if name not in self.names:
@@ -82,6 +87,8 @@ def _call_rule(entry: dict) -> CallRule:
         listed=entry.get("listed", entry.get("scored", True)),
         needs_level=entry.get("needs_level", False),
         placeholders=entry.get("placeholders", False),
+        in_catch=entry.get("in_catch", False),
+        name_is_enough=entry.get("name_is_enough", False),
     )
 
 

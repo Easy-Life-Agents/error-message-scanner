@@ -8,7 +8,7 @@ from tree_sitter import Node
 
 from ..model import Function, Handler, Message
 from ..rules import Rules
-from .base import MAX_DEPTH, RAISED, Arguments, LanguagePack, State, line_of, mentions, receiver_of, text_of
+from .base import MAX_DEPTH, RAISED, Above, Arguments, LanguagePack, State, line_of, mentions, receiver_of, text_of
 
 BROAD = {"Exception", "BaseException"}
 # ValueError is left out: programs raise it with a message of their own.
@@ -28,7 +28,7 @@ class PythonPack(LanguagePack):
     def grammar(self) -> object:
         return tree_sitter_python.language()
 
-    def read_function(self, node: Node) -> Function:
+    def read_function(self, node: Node, above: Above | None) -> Function:
         parameters = []
         listed = node.child_by_field_name("parameters")
         for child in listed.named_children if listed else ():
@@ -75,7 +75,7 @@ class PythonPack(LanguagePack):
             if left is not None and left.type == "identifier" and right is not None:
                 state.note_assignment(text_of(left), text_of(right))
         elif node.type == "identifier" and state.handler is not None:
-            in_target = node.parent is not None and node.parent.type == "as_pattern_target"
+            in_target = state.above is not None and state.above.node.type == "as_pattern_target"
             if not in_target and text_of(node) in state.error_names():
                 state.note_error_use(text_of(node))
 

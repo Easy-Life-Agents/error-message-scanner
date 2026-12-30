@@ -14,13 +14,15 @@ It only reads the code. It never runs it, changes it or sends it anywhere.
 |---|---|
 | Python | `logging`, FastAPI, Django messages |
 | PHP | PSR-3 loggers, `trigger_error`, Drupal |
+| JavaScript | `console`, `alert`, promises, Express, page text set in a `catch` |
+| Java | SLF4J, Log4j, `java.util.logging`, Spring, Android `Log` and `Toast` |
 
 A folder needs no framework. Drupal's own calls are added when the code belongs to a Drupal module, theme or
 site.
 
 Code in any other language is counted and named at the end, never passed over:
 
-    Not checked: 135 JavaScript files. This scanner does not read JavaScript yet.
+    Not checked: 135 Ruby files. This scanner does not read Ruby yet.
 
 ## Install
 

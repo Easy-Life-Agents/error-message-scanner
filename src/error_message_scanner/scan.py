@@ -22,8 +22,8 @@ SKIPPED_FOLDERS = {
 }
 # Code this version has no pack for. Named in the report, never passed over.
 UNCHECKED = {
-    ".js": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript", ".jsx": "JavaScript", ".ts": "TypeScript",
-    ".tsx": "TypeScript", ".vue": "Vue", ".java": "Java", ".kt": "Kotlin", ".cs": "C#", ".go": "Go",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript", ".vue": "Vue", ".kt": "Kotlin", ".cs": "C#", ".go": "Go",
     ".rb": "Ruby", ".rs": "Rust", ".swift": "Swift", ".c": "C", ".h": "C", ".cc": "C++", ".cpp": "C++",
     ".hpp": "C++", ".scala": "Scala", ".pl": "Perl", ".sh": "Shell", ".ps1": "PowerShell", ".html": "HTML",
     ".htm": "HTML", ".twig": "Twig", ".svelte": "Svelte", ".dart": "Dart", ".lua": "Lua", ".groovy": "Groovy",
@@ -197,6 +197,12 @@ def _inside_drupal(path: Path) -> bool:
     return False
 
 
+def _in_java_package(folder: Path) -> bool:
+    """True below `src/.../java`, where a folder named `build` is a package and not a build's output."""
+    parts = folder.resolve().parts
+    return "src" in parts and "java" in parts[parts.index("src") :]
+
+
 def scan(
     root: Path, exclude: list[str] | None = None, jobs: int | None = None, all_messages: bool = False,
     languages: list[str] | None = None,
@@ -252,7 +258,12 @@ def scan(
                 core = name == "core" and (here / name / "lib" / "Drupal.php").is_file()
                 if (here / name).is_symlink():
                     result.links.append(shown)
-                elif name.startswith(".") or name in SKIPPED_FOLDERS or core or left_out(shown):
+                elif (
+                    name.startswith(".")
+                    or (name in SKIPPED_FOLDERS and not _in_java_package(here))
+                    or core
+                    or left_out(shown)
+                ):
                     result.skipped_folders.append(shown)
                 else:
                     kept.append(name)

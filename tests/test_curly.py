@@ -1,0 +1,204 @@
+import time
+
+import pytest
+
+from error_message_scanner.scan import scan, scan_source
+
+
+def js(code):
+    return scan_source("a.js", code.encode())
+
+
+def java(body, head="class A"):
+    return scan_source("A.java", (head + " { void save(int invoiceId) { " + body + " } }").encode())
+
+
+def rules(result):
+    return [(f.rule, f.severity) for f in result.findings]
+
+
+SILENT = [("silent-catch", "high")]
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [
+        ("try { f(); } catch (e) {}", SILENT),
+        ("try { f(); } catch {}", SILENT),
+        ("try { f(); } catch (e) { x = null; }", SILENT),
+        ("f().catch(() => {});", SILENT),
+        ("f().catch(e => null);", SILENT),
+        ("f().then(a, function (e) {});", SILENT),
+        ("throw new Error();", [("no-message", "medium")]),
+        ("throw new Error('Something went wrong');", [("vague-message", "medium")]),
+        ("throw 'Failed';", [("vague-message", "medium")]),
+        ("console.error('Failed');", [("vague-message", "medium")]),
+        ("try { f(); } catch (e) { console.error(e); }", [("vague-message", "medium")]),
+        ("try { f(); } catch (e) { alert(e.message); }", [("raw-error-on-screen", "low")]),
+        ("try { f(); } catch (e) { box.textContent = 'Error'; }", [("vague-message", "medium")]),
+        ("try { f(); } catch (e) { throw new Error(`Could not open ${path}, check it`); }", [("lost-cause", "high")]),
+        ("new Promise((ok, reject) => reject(new Error('Failed')));", [("vague-message", "medium")]),
+        ("res.status(500).json({ error: 'Failed' });", [("vague-message", "medium")]),
+        ("class A extends Error { constructor() { super('Failed'); } }", [("vague-message", "medium")]),
+        ("Drupal.message.add(Drupal.t('Failed'), { type: 'error' });", [("vague-message", "medium")]),
+    ],
+)
+def test_javascript_findings(code, expected):
+    assert rules(js(code)) == expected
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "try { f(); } catch (e) { throw e; }",
+        "try { f(); } catch (e) { next(e); }",
+        "try { f(); } catch (error) { report({ error }); }",
+        "try { f(); } catch ({ message }) { report(message); }",
+        "try { f(); } catch (e) { throw new Error(`Could not open ${path}`, { cause: e }); }",
+        "try { f(); } catch (e) { console.error(`Could not save invoice ${id}`, e); }",
+        "try { f(); } catch (e) { const x = new Error(`Could not open ${p}, check it`); x.cause = e; throw x; }",
+        "try { f(); } catch { show('Could not load the list. Try again.'); }",
+        "f().catch(e => log(e));",
+        "f().catch(console.error);",
+        "f().then(a => {});",
+        "try { f(); } catch { /* error-scan: ok storage is optional */ }",
+        "f().catch(() => {}); // error-scan: ok storage is optional",
+        "alert('Saved');",
+        "box.textContent = 'Error';",
+        "res.json({ error: 'Failed' });",
+        "logger.error({ err }, `Could not save invoice ${id}: it is missing`);",
+        "class A extends B { constructor() { super('Failed'); } }",
+        "Drupal.message.add(Drupal.t('Saved'), { type: 'status' });",
+    ],
+)
+def test_javascript_left_alone(code):
+    assert rules(js(code)) == []
+
+
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        ("try { f(); } catch (Exception e) { }", SILENT),
+        ("try { f(); } catch (IOException | Exception e) { return; }", SILENT),
+        ("try { f(); } catch (java.io.IOException e) { // nothing\n }", [("silent-catch", "medium")]),
+        ("try { f(); } catch (IOException e) { e.printStackTrace(); }", [("vague-message", "medium")]),
+        ("try { f(); } catch (IOException e) { throw new Foo(\"Could not open \" + p + \", check it\"); }",
+         [("lost-cause", "high")]),
+        ("throw new RuntimeException();", [("no-message", "medium")]),
+        ("throw new Foo(\"Error\");", [("vague-message", "medium")]),
+        ("log.error(\"Failed\");", [("vague-message", "medium")]),
+        ("LOGGER.log(Level.SEVERE, \"Failed\");", [("vague-message", "medium")]),
+        ("System.err.println(\"Failed\");", [("vague-message", "medium")]),
+        ("x.orElseThrow(() -> new FooException(\"Failed\"));", [("vague-message", "medium")]),
+        ("Objects.requireNonNull(x, \"Error\");", [("vague-message", "medium")]),
+        ("throw new ResponseStatusException(HttpStatus.NOT_FOUND, \"Error\");", [("vague-message", "medium")]),
+        ("try { f(); } catch (SQLException e) { response.sendError(500, e.getMessage()); }",
+         [("raw-error-on-screen", "medium")]),
+    ],
+)
+def test_java_findings(body, expected):
+    assert rules(java(body)) == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "try { f(); } catch (Exception e) { throw e; }",
+        "try { f(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }",
+        "try { f(); } catch (IOException e) { throw new Foo(String.format(\"Could not open %s\", path), e); }",
+        "try { f(); } catch (IOException e) { throw new Foo(\"Could not open %s\".formatted(path), e); }",
+        "try { f(); } catch (IOException e) { LOG.error(\"Could not open {}\", path, e); }",
+        "try { f(); } catch (IOException e) { Log.e(TAG, \"Could not open \" + path, e); }",
+        "LOGGER.log(Level.INFO, \"Done\"); log.info(\"Done\"); System.out.println(\"Done\");",
+        "Objects.requireNonNull(x);",
+        "try { f(); }\n// error-scan: ok it is closed already\ncatch (Exception e) { }",
+    ],
+)
+def test_java_left_alone(body):
+    assert rules(java(body)) == []
+
+
+def test_java_classes_and_annotations_keep_messages():
+    code = (
+        "class LostException extends RuntimeException { LostException(int id) { super(\"No invoice \" + id); } }\n"
+        "class Form { @Size(min = 1, message = \"Error\") String a; @Size(message = \"{form.size}\") String b; }"
+    )
+    found = scan_source("A.java", code.encode()).messages
+    assert [(m.call, m.text) for m in found] == [("super", "No invoice {id}"), ("@Size message", "Error")]
+
+
+@pytest.mark.parametrize(
+    "result, text, call, level, goes_to",
+    [
+        (js("logger.warn(err, 'Low')"), "Low", "logger.warn", "warning", "log"),
+        (js("console.error('No port ' + p)"), "No port {p}", "console.error", "error", "console"),
+        (js("throw new AppError(404, `No page ${n}`)"), "No page {n}", "throw AppError", None, "caller"),
+        (java("log.log(Level.WARNING, \"Low\");"), "Low", "log.log", "warning", "log"),
+        (java("throw new Foo(\"\"\"\n No port\"\"\");"), "No port", "throw Foo", None, "caller"),
+    ],
+)
+def test_messages_are_read(result, text, call, level, goes_to):
+    [found] = result.messages
+    assert (found.text, found.call, found.level, found.goes_to) == (text, call, level, goes_to)
+
+
+def test_a_translated_text_that_is_only_named_is_not_judged():
+    [found] = js("throw new Error(t('errors.save_failed'))").messages
+    assert (found.status, found.text) == ("not-judged", None)
+
+
+def test_suggestions_use_the_names_in_the_code():
+    code = "const saveInvoice = async (password, invoiceId) => { try { f(); } catch (err) { console.warn(err); } }"
+    [finding] = js(code).findings
+    assert finding.suggestion == "Could not save invoice {invoiceId}: {err}. [what to do next]"
+    [finding] = java("try { f(); } catch (IOException e) { e.printStackTrace(); }").findings
+    assert finding.suggestion == "Could not save {invoiceId}: {e}. [what to do next]"
+
+
+def test_each_language_has_its_part(tmp_path):
+    for name, code in {"a.js": "x()", "b.mjs": "x()", "c.jsx": "const a = <b>x</b>;", "A.java": "class A {}"}.items():
+        (tmp_path / name).write_text(code)
+    (tmp_path / "tool").write_text("#!/usr/bin/env node\nthrow new Error();\n")
+    result = scan(tmp_path)
+    assert result.languages == {"JavaScript": 4, "Java": 1}
+    assert result.partly_read == []
+    assert [f.path for f in result.findings] == ["tool"]
+
+
+def test_deep_code_does_not_crash():
+    js("throw new Error(" + " + ".join(["'a'"] * 3000) + ")")
+    js("f()" + ".then(a => a)" * 3000)
+    java("throw new Foo(" + " + ".join(['"a"'] * 3000) + ");")
+
+
+def test_a_failed_condition_needs_more_than_a_word():
+    assert rules(java('Assert.isTrue(ok, "invalid");')) == [("vague-message", "medium")]
+
+
+def test_a_null_check_that_names_the_value_is_not_vague():
+    found = java('Objects.requireNonNull(user, "user"); Objects.requireNonNull(user, "Failed");')
+    assert [(f.rule, "Failed" in f.source) for f in found.findings] == [("vague-message", True)]
+    assert [m.text for m in found.messages] == ["user", "Failed"]
+
+
+@pytest.mark.parametrize(
+    ("path", "code"),
+    [
+        ("a.js", "f()" + ".catch(() => {})" * 5000),
+        ("a.js", "f(new Error(" * 1000 + "'x'" + "))" * 1000),
+        ("A.java", "class A { void f() { x" + '.log("a")' * 5000 + "; } }"),
+    ],
+)
+def test_long_chains_are_read_quickly(path, code):
+    started = time.monotonic()
+    scan_source(path, code.encode())
+    assert time.monotonic() - started < 10
+
+
+def test_a_java_package_named_build_is_read(tmp_path):
+    for folder in ("src/main/java/org/build", "build/java"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "A.java").write_text("class A { void f() { throw new IOException(\"Failed\"); } }")
+    result = scan(tmp_path)
+    assert [f.path for f in result.findings] == ["src/main/java/org/build/A.java"]
+    assert result.skipped_folders == ["build"]

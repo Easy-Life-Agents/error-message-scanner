@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from tree_sitter import Language, Node, Parser
 
-from ..model import CALLER, LOG, SCREEN, FileFacts, Function, Handler, Message, Report, Suppression
+from ..model import CALLER, CONSOLE, LOG, SCREEN, FileFacts, Function, Handler, Message, Report, Suppression
 from ..rules import CallRule, Rules
 
 ACCEPT = re.compile(r"error-scan:\s*ok\b[\s:-]*(.*)", re.IGNORECASE)
@@ -35,14 +36,19 @@ NAMED_LEVELS = {
     "exception": "error", "warning": "warning", "warn": "warning", "addError": "error", "addWarning": "warning",
     "setError": "error", "setErrorByName": "error", "form_set_error": "error", "logException": "error",
     "watchdog_exception": "error",
+    "severe": "error", "e": "error", "w": "warning", "wtf": "critical",
 }
 GIVEN_LEVEL = re.compile(
-    r"\b(?:E_USER_|WATCHDOG_|LOG_|TYPE_|(?:Rfc)?LogLevel::|logging\.)(EMERGENCY|EMERG|ALERT|CRITICAL|CRIT|ERROR|ERR|WARNING)\b|"
+    r"\b(?:E_USER_|WATCHDOG_|LOG_|TYPE_|(?:Rfc)?LogLevel::|logging\.|Level\.)(SEVERE|EMERGENCY|EMERG|ALERT|CRITICAL|CRIT|ERROR|ERR|WARNING)\b|"
     r"^['\"](error|warning)['\"]$"
 )
-QUIET_LEVEL = re.compile(r"\b(?:WATCHDOG_|LOG_|(?:Rfc)?LogLevel::|logging\.)(NOTICE|INFO|DEBUG)\b")
+QUIET_LEVEL = re.compile(
+    r"\b(?:WATCHDOG_|LOG_|(?:Rfc)?LogLevel::|logging\.|Level\.)"
+    r"(NOTICE|INFO|DEBUG|CONFIG|FINE|FINER|FINEST|TRACE)\b"
+)
 PLACEHOLDER = re.compile(r"[@%:][A-Za-z_]\w+|\{\{\s*\w+\s*\}\}")
-SHORT_LEVELS = {"emerg": "emergency", "crit": "critical", "err": "error"}
+BARE_NAME = re.compile(r"[a-z_$][\w$.]*")
+SHORT_LEVELS = {"severe": "error", "emerg": "emergency", "crit": "critical", "err": "error"}
 
 
 def level_of(name: str, arguments: Arguments) -> str | None:
@@ -96,13 +102,31 @@ class Arguments:
         return None
 
 
+@dataclass(frozen=True)
+class Above:
+    """The nodes around the one being read, nearest first.
+
+    `Node.parent` searches down from the top of the file each time, which takes
+    minutes in a long chain of calls.
+    """
+
+    node: Node
+    above: Above | None
+
+    def nodes(self) -> Iterator[Node]:
+        place: Above | None = self
+        while place is not None:
+            yield place.node
+            place = place.above
+
+
 class LanguagePack:
     name = ""
     extensions: tuple[str, ...] = ()
     rule_pack = ""
     function_types: frozenset[str] = frozenset()
     handler_type = ""
-    comment_type = "comment"
+    comment_types: frozenset[str] = frozenset({"comment"})
 
     def __init__(self) -> None:
         self._language: Language | None = None
@@ -114,7 +138,15 @@ class LanguagePack:
         """Records what `node` reports, raises or hides."""
         raise NotImplementedError
 
-    def read_function(self, node: Node) -> Function:
+    def is_handler(self, node: Node, above: Above | None) -> bool:
+        return node.type == self.handler_type
+
+    def pick(self, arguments: Arguments, rule: CallRule, rules: Rules) -> Node | None:
+        """The argument that holds the message."""
+        return arguments.pick(rule)
+
+    def read_function(self, node: Node, above: Above | None) -> Function | None:
+        """The function that starts at `node`, or None when it has no name."""
         raise NotImplementedError
 
     def read_handler(self, node: Node) -> Handler:
@@ -130,21 +162,23 @@ class LanguagePack:
         tree = Parser(self._language).parse(source)
         facts = FileFacts(has_syntax_errors=tree.root_node.has_error)
         # An explicit stack: generated code can nest deeper than Python's own limit.
-        stack: list[tuple[Node, Function | None, Handler | None]] = [(tree.root_node, None, None)]
+        stack: list[tuple[Node, Above | None, Function | None, Handler | None]] = [(tree.root_node, None, None, None)]
         comments: list[tuple[Node, Handler | None]] = []
         while stack:
-            node, function, handler = stack.pop()
-            if node.type == self.comment_type:
+            node, above, function, handler = stack.pop()
+            if node.type in self.comment_types:
                 comments.append((node, handler))
                 continue
             if node.type in self.function_types:
-                function = self.read_function(node)
-            elif node.type == self.handler_type:
+                function = self.read_function(node, above) or function
+            if self.is_handler(node, above):
                 parent, handler = handler, self.read_handler(node)
                 handler.parent, handler.function = parent, function
                 facts.handlers.append(handler)
-            self.visit(node, State(self, facts, rules, function, handler))
-            stack.extend((child, function, handler) for child in reversed(node.children))
+            self.visit(node, State(self, facts, rules, function, handler, above))
+            if node.child_count:
+                here = Above(node, above)
+                stack.extend((child, here, function, handler) for child in reversed(node.children))
         self._read_comments(comments, source, facts)
         return facts
 
@@ -190,6 +224,11 @@ class State:
     rules: Rules
     function: Function | None
     handler: Handler | None
+    above: Above | None = None
+
+    def around(self) -> Iterator[Node]:
+        """The nodes around this one, nearest first."""
+        return self.above.nodes() if self.above is not None else iter(())
 
     def error_names(self) -> set[str]:
         if self.handler is None:
@@ -230,13 +269,15 @@ class State:
         self, node: Node, call: str, rule: CallRule, arguments: Arguments, has_cause: bool,
         message: Message | None = None,
     ) -> None:
-        picked = arguments.pick(rule) if message is None else None
+        if rule.in_catch and self.handler is None:
+            return
+        picked = self.pack.pick(arguments, rule, self.rules) if message is None else None
         if picked is not None:
             message = Message()
             self.pack.fill_message(picked, message, self.rules)
             # Values handed over beside the message: logging arguments and
             # placeholder arrays.
-            if rule.goes_to == LOG:
+            if rule.goes_to in (LOG, CONSOLE):
                 extras = [n for n in arguments.positional if n.start_byte > picked.end_byte]
                 message.values += self.pack.telling_values(extras)
         if rule.placeholders and message is not None:
@@ -246,9 +287,12 @@ class State:
         cause = has_cause or rule.has_cause or mentions(arguments.source, self.error_names())
         if rule.text_only and not (cause or (message and message.literal.strip())):
             return
+        # `requireNonNull(user, "user")` names what is missing, which is all it is there to do.
+        named = rule.name_is_enough and message is not None and bool(BARE_NAME.fullmatch(message.literal.strip()))
+        unjudged = silent or named
         report = Report(
             line_of(node), text_of(node), call, rule.goes_to, message, cause,
-            self.function, self.handler, rule.scored and not silent, rule.listed and not silent, level,
+            self.function, self.handler, rule.scored and not unjudged, rule.listed and not silent, level,
         )
         self.facts.reports.append(report)
         if self.handler is not None:

@@ -60,6 +60,8 @@ class Handler:
     unchained: list[tuple[int, str]] = field(default_factory=list)
     # The line of the first statement in the body, 0 when there is none.
     first_statement: int = 0
+    # Where the body starts in the file, so the name of the caught error is not taken for a use of it.
+    body_start: int = 0
     accepted: bool = False
     parent: Handler | None = None
 

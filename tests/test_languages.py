@@ -14,7 +14,7 @@ def mixed(tmp_path):
     for name in ("a.php", "b.php"):
         (tmp_path / name).write_text(SILENT_PHP)
     (tmp_path / "c.py").write_text(PYTHON)
-    (tmp_path / "d.js").write_text("x")
+    (tmp_path / "d.rb").write_text("x")
     return tmp_path
 
 
@@ -39,7 +39,7 @@ def test_the_report_has_one_part_for_each_language(mixed, capsys):
     assert "PHP: 2 files checked\n    Platform rules used: Drupal\n" in text
     assert "Python: 1 file checked\n    Places" in text
     assert "    Error messages: 2 (0 good, 1 with a problem, 1 not judged)" in text[python:]
-    assert text.endswith("Not checked: 1 JavaScript file. This scanner does not read JavaScript yet.\n")
+    assert text.endswith("Not checked: 1 Ruby file. This scanner does not read Ruby yet.\n")
 
 
 def test_the_limit_is_for_each_language(mixed, capsys):
@@ -87,7 +87,7 @@ def test_one_language_can_be_chosen(mixed, capsys):
     assert [entry["name"] for entry in shown["languages"]] == ["Python"]
     assert {f["language"] for f in shown["findings"]} == {"Python"}
     assert shown["languages_left_out"] == {"PHP": 2}
-    assert [entry["name"] for entry in shown["languages_not_supported"]] == ["JavaScript"]
+    assert [entry["name"] for entry in shown["languages_not_supported"]] == ["Ruby"]
     assert "Left out by --language: 2 PHP files." in run(capsys, mixed, "--language", "Python")[1]
     both = run_json(capsys, mixed, "--language", "PHP", "--language", "Python")[1]
     assert len(both["languages"]) == 2
@@ -102,6 +102,6 @@ def test_choosing_a_language_that_is_not_here_is_not_a_clean_scan(tmp_path, caps
 
 def test_choosing_a_language_that_is_not_read_is_explained(tmp_path, capsys):
     with pytest.raises(SystemExit) as stopped:
-        main([str(tmp_path), "--language", "JavaScript"])
+        main([str(tmp_path), "--language", "Ruby"])
     assert stopped.value.code == 2
-    assert "JavaScript is not read yet, choose from PHP, Python" in capsys.readouterr().err
+    assert "Ruby is not read yet, choose from Java, JavaScript, PHP, Python" in capsys.readouterr().err

@@ -47,7 +47,7 @@ PRIVATE = re.compile(
 )
 PLUMBING = re.compile(
     r"^\$?(self|cls|this|request|response|form|form_?state|db|conn(ection)?|cursor|args|kwargs|logger|"
-    r"context|ctx|config|settings|options|callback|container)$",
+    r"context|ctx|req|res|next|event|evt|props|state|resolve|reject|model|config|settings|options|callback|container)$",
     re.IGNORECASE,
 )
 GOOD_ITEM = re.compile(r"(id|name|path|file|url|slug|number|type|title|code)$", re.IGNORECASE)

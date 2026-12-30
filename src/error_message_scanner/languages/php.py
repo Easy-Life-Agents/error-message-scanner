@@ -13,6 +13,7 @@ from .base import (
     NOTED,
     RAISED,
     RAISED_UNREAD,
+    Above,
     Arguments,
     LanguagePack,
     State,
@@ -48,7 +49,7 @@ class PhpPack(LanguagePack):
     def grammar(self) -> object:
         return tree_sitter_php.language_php()
 
-    def read_function(self, node: Node) -> Function:
+    def read_function(self, node: Node, above: Above | None) -> Function:
         listed = node.child_by_field_name("parameters")
         parameters = [
             text_of(child.child_by_field_name("name"))
@@ -102,7 +103,7 @@ class PhpPack(LanguagePack):
             if left is not None and left.type == "variable_name":
                 state.note_assignment(text_of(left), text_of(right))
         elif node.type == "variable_name" and state.handler is not None:
-            in_catch = node.parent is not None and node.parent.type == self.handler_type
+            in_catch = state.above is not None and state.above.node.type == self.handler_type
             if not in_catch and text_of(node) in state.error_names():
                 state.note_error_use(text_of(node))
 
@@ -135,9 +136,7 @@ class PhpPack(LanguagePack):
         name, value = node.child_by_field_name("name"), node.child_by_field_name("default_value")
         if value is None or not text_of(name).lower().endswith("message"):
             return
-        owner = node.parent
-        while owner is not None and owner.type != "class_declaration":
-            owner = owner.parent
+        owner = next((n for n in state.around() if n.type == "class_declaration"), None)
         base = next((c for c in owner.named_children if c.type == "base_clause"), None) if owner else None
         if base is not None and text_of(base).endswith("Constraint"):
             call = f"{text_of(owner.child_by_field_name('name'))}::{text_of(name)}"

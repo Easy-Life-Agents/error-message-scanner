@@ -9,6 +9,9 @@ from .model import GOOD, NOT_JUDGED, PROBLEM, FileFacts, Finding, Function, Hand
 from .scoring import can_judge, missing_points, shows_raw_error, suggest
 
 GENERIC_EXCEPTIONS = {"Exception", "BaseException", "RuntimeError", "ValueError", "TypeError", "ErrorException"}
+GENERIC_ERRORS = GENERIC_EXCEPTIONS | {
+    "Error", "Throwable", "RuntimeException", "IllegalStateException", "IllegalArgumentException"
+}
 IN_A_VARIABLE = "Its text is held in a variable or made by another call."
 ACCEPTED = "A comment in the code gives a reason for it."
 
@@ -72,8 +75,9 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
 
     entries: list[tuple[MessageEntry, list[Finding]]] = []
     dropped = {(f.line, f.source): f for f in findings if f.rule == "lost-cause"}
+    generic = GENERIC_ERRORS if language in ("JavaScript", "Java") else GENERIC_EXCEPTIONS
     for report in facts.reports:
-        finding, reason, score, missing = _judge(report, add)
+        finding, reason, score, missing = _judge(report, add, generic)
         if not report.listed:
             continue
         about = [f for f in (finding, dropped.get((report.line, report.source))) if f is not None]
@@ -93,13 +97,13 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
     return sorted(findings, key=lambda f: f.line), sorted(messages, key=lambda m: m.line)
 
 
-def _judge(report: Report, add) -> tuple[Finding | None, str | None, int | None, list[str]]:
+def _judge(report: Report, add, generic: set[str]) -> tuple[Finding | None, str | None, int | None, list[str]]:
     """The finding about a report, or why there is none to give, with its score and what it lacks."""
     where = (report.line, report.source, report.function)
     if report.message is None:
         raised = report.call.rpartition(" ")[2]
-        if report.scored and report.call.startswith(("raise ", "throw ")):
-            if raised not in GENERIC_EXCEPTIONS:
+        if report.scored and report.call.startswith(("raise ", "throw ", "new ")):
+            if raised not in generic:
                 return None, "It has no text, only the name of its type.", None, []
             finding = add(
                 "no-message", "medium", *where, f"{raised} is raised with no message.",

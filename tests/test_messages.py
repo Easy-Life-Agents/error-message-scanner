@@ -177,8 +177,8 @@ def test_plain_code_with_no_framework_is_enough(tmp_path, name, code):
 def test_unsupported_languages_are_named(tmp_path, capsys):
     (tmp_path / "a.py").write_text("x = 1\n")
     for number in range(7):
-        (tmp_path / f"{number}.js").write_text("x")
-    (tmp_path / "A.java").write_text("x")
+        (tmp_path / f"{number}.rb").write_text("x")
+    (tmp_path / "A.go").write_text("x")
     (tmp_path / "odd").write_text("#!/opt/bin/strange\n")
     (tmp_path / "tool").write_text("#!/usr/bin/env -S bash -e\n")
     (tmp_path / "logo.png").write_bytes(b"\x89PNG\r\n")
@@ -188,12 +188,12 @@ def test_unsupported_languages_are_named(tmp_path, capsys):
     assert [(entry["name"], entry["files"]) for entry in shown["languages"]] == [("Python", 1)]
     found = {entry["name"]: entry for entry in shown["languages_not_supported"]}
     assert {name: entry["files"] for name, entry in found.items()} == {
-        "JavaScript": 7, "Java": 1, "Shell": 1, "unknown": 1,
+        "Ruby": 7, "Go": 1, "Shell": 1, "unknown": 1,
     }
-    assert len(found["JavaScript"]["examples"]) == 5
+    assert len(found["Ruby"]["examples"]) == 5
     _, text = run(capsys, tmp_path)
-    assert "Not checked: 7 JavaScript files. This scanner does not read JavaScript yet." in text
-    assert "Not checked: 1 Java file. This scanner does not read Java yet." in text
+    assert "Not checked: 7 Ruby files. This scanner does not read Ruby yet." in text
+    assert "Not checked: 1 Go file. This scanner does not read Go yet." in text
 
 
 def test_scripts_with_no_extension_are_read(tmp_path):
@@ -203,11 +203,11 @@ def test_scripts_with_no_extension_are_read(tmp_path):
 
 
 def test_only_unsupported_code_is_not_a_clean_scan(tmp_path, capsys):
-    (tmp_path / "a.js").write_text("x")
+    (tmp_path / "a.rb").write_text("x")
     assert run(capsys, tmp_path)[0] == 2
     assert run(capsys, tmp_path, "--fail-on", "never")[0] == 2
-    assert run(capsys, tmp_path / "a.js")[0] == 2
-    (tmp_path / "a.js").unlink()
+    assert run(capsys, tmp_path / "a.rb")[0] == 2
+    (tmp_path / "a.rb").unlink()
     assert run(capsys, tmp_path)[0] == 0
 
 
