@@ -16,6 +16,9 @@ Everything else comes with the package. If Python is not on the path, or is not 
 
     ERROR_MESSAGE_SCANNER_PYTHON=/opt/python3.12/bin/python3 vendor/bin/error-message-scanner src
 
+On a Drupal site it goes into `libraries/error-message-scanner`. In any other project it goes into `vendor`. The command
+above works in both.
+
 ## From PHP
 
     $folder = \Composer\InstalledVersions::getInstallPath('easy-life-agents/error-message-scanner');

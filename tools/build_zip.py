@@ -151,7 +151,7 @@ def fill_composer(folder: Path) -> None:
         raise BuildError(f"{folder} is not a Git checkout. Clone the package's repository there first.")
     if git(folder, "status", "--porcelain"):
         raise BuildError(f"{folder} has changes that are not committed. Commit them or put them away first.")
-    files = committed("LICENSE", "src") | packages()
+    files = committed("LICENSE", "pyproject.toml", "src") | packages()
     own = "tools/composer/"
     files |= {path.removeprefix(own): data for path, data in committed(own.rstrip("/")).items()}
     for tracked in filter(None, git(folder, "ls-files", "-z").split("\0")):
