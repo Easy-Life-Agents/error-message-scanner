@@ -10,7 +10,7 @@ from tree_sitter import Language, Node, Parser
 from ..model import CALLER, FileFacts, Function, Handler, Message, Report, Suppression
 from ..rules import CallRule, Rules
 
-ACCEPT = re.compile(r"bug-report:\s*ok\b[\s:-]*(.*)", re.IGNORECASE)
+ACCEPT = re.compile(r"error-scan:\s*ok\b[\s:-]*(.*)", re.IGNORECASE)
 
 # A message nested deeper than this is read as an unknown value.
 MAX_DEPTH = 100

@@ -19,7 +19,7 @@ def _count(text: str) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="bug-report-validator",
+        prog="error-message-scanner",
         description="Finds hidden errors and vague error messages. The code is read and never run or changed.",
         epilog="Exit codes: 0 nothing to fix, 1 findings at or above --fail-on, 2 the scan could not finish.",
     )
@@ -70,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         sys.stdout.write(text)
         sys.stdout.flush()
-    except BrokenPipeError:  # bug-report: ok the reader, such as head, closed the pipe on purpose
+    except BrokenPipeError:  # error-scan: ok the reader, such as head, closed the pipe on purpose
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     if result.problems:
         return 2

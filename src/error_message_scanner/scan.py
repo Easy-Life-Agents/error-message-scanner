@@ -108,7 +108,7 @@ def _is_drupal(folder: Path, names: list[str]) -> bool:
         return False
     try:
         data = json.loads((folder / "composer.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # bug-report: ok an unreadable composer.json only means no Drupal clue here
+    except (OSError, ValueError):  # error-scan: ok an unreadable composer.json only means no Drupal clue here
         return False
     if not isinstance(data, dict):
         return False

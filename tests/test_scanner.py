@@ -5,9 +5,9 @@ import sys
 
 import pytest
 
-import bug_report_validator.scan as scan_module
-from bug_report_validator.cli import main
-from bug_report_validator.scan import scan, scan_source
+import error_message_scanner.scan as scan_module
+from error_message_scanner.cli import main
+from error_message_scanner.scan import scan, scan_source
 
 
 def python(code):
@@ -67,7 +67,7 @@ def test_python_left_alone(code):
 
 
 def test_reason_is_needed_to_accept_silence():
-    code = "try:\n  f()\nexcept Exception:\n  pass  # bug-report: ok{}\n"
+    code = "try:\n  f()\nexcept Exception:\n  pass  # error-scan: ok{}\n"
     assert rules(python(code.format(" the cache is optional"))) == []
     assert rules(python(code.format(""))) == ["silent-catch"]
 
@@ -216,7 +216,7 @@ def test_control_codes_in_scanned_code_are_not_printed(tmp_path, capsys):
 def test_runs_as_a_command(tmp_path):
     (tmp_path / "a.py").write_text("raise ValueError('Failed')\n")
     done = subprocess.run(
-        [sys.executable, "-m", "bug_report_validator", str(tmp_path), "--where"], capture_output=True, text=True,
+        [sys.executable, "-m", "error_message_scanner", str(tmp_path), "--where"], capture_output=True, text=True,
         check=False, timeout=60,
     )
     assert done.returncode == 1, done.stderr

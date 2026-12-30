@@ -43,7 +43,7 @@ def find(path: str, facts: FileFacts) -> list[Finding]:
             add(
                 "silent-catch", "high" if handler.broad else "medium", *where,
                 f"{caught} caught here and nothing is reported.",
-                suggestion="Log it with its cause, pass it on, or add a comment: bug-report: ok <reason>",
+                suggestion="Log it with its cause, pass it on, or add a comment: error-scan: ok <reason>",
             )
         elif handler.unchained_lines and not any(r.has_cause for r in handler.reports):
             add(
@@ -59,7 +59,7 @@ def find(path: str, facts: FileFacts) -> list[Finding]:
         add(
             "suppressed-error", "medium", hidden.line, hidden.source, hidden.function,
             "Any error from this call is hidden.",
-            suggestion="Check the result and report a failure, or add a comment: bug-report: ok <reason>",
+            suggestion="Check the result and report a failure, or add a comment: error-scan: ok <reason>",
         )
 
     for report in facts.reports:
