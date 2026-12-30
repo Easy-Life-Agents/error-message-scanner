@@ -26,7 +26,7 @@ Code in any other language is counted and named at the end, never passed over:
 
 It needs Python 3.11 or newer.
 
-    pip install git+https://github.com/Trigve-Hagen/error-message-scanner.git
+    pip install git+https://github.com/Easy-Life-Agents/error-message-scanner.git
 
 ## Use
 
