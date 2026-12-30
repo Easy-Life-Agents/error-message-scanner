@@ -1,3 +1,7 @@
 """Finds hidden errors and vague error messages in a code base."""
 
-__version__ = "0.1.0"
+from .bundled import use_packages
+
+__version__ = "0.2.0"
+
+use_packages()

@@ -30,6 +30,16 @@ It needs Python 3.11 or newer.
 
     pip install git+https://github.com/Easy-Life-Agents/error-message-scanner.git
 
+### Without pip
+
+The zip `error-message-scanner-<version>.zip` holds the scanner and every package it needs. Unpack it and run:
+
+    PYTHONPATH=error-message-scanner/src python3 -m error_message_scanner path/to/code
+
+It has the packages for Python 3.11 to 3.14 on Linux (x86_64 and aarch64), Alpine Linux (x86_64 only) and macOS
+(Intel and Apple silicon). On any other system the scanner says what is missing and how to install it. Add `-B`
+after `python3` to keep Python from writing its cache into the folder.
+
 ## Use
 
     error-message-scanner path/to/code
@@ -126,6 +136,10 @@ something failed, `trigger_error`, and the messages of validation constraints.
     pip install -e '.[dev]'
     pytest
     ruff check .
+    python tools/build_zip.py
+
+The last one builds the zip in `dist` from the last commit. `tools/packages.json` records each package file with
+its SHA-256, and a file that differs stops the build. `--lock` records them again after a version is changed.
 
 ## Licence
 
