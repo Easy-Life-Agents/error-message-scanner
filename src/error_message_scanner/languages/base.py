@@ -37,9 +37,11 @@ NAMED_LEVELS = {
     "watchdog_exception": "error",
 }
 GIVEN_LEVEL = re.compile(
-    r"\b(?:E_USER_|WATCHDOG_|LOG_|TYPE_)(EMERGENCY|EMERG|ALERT|CRITICAL|CRIT|ERROR|ERR|WARNING)\b|"
+    r"\b(?:E_USER_|WATCHDOG_|LOG_|TYPE_|(?:Rfc)?LogLevel::|logging\.)(EMERGENCY|EMERG|ALERT|CRITICAL|CRIT|ERROR|ERR|WARNING)\b|"
     r"^['\"](error|warning)['\"]$"
 )
+QUIET_LEVEL = re.compile(r"\b(?:WATCHDOG_|LOG_|(?:Rfc)?LogLevel::|logging\.)(NOTICE|INFO|DEBUG)\b")
+PLACEHOLDER = re.compile(r"[@%:][A-Za-z_]\w+|\{\{\s*\w+\s*\}\}")
 SHORT_LEVELS = {"emerg": "emergency", "crit": "critical", "err": "error"}
 
 
@@ -52,6 +54,12 @@ def level_of(name: str, arguments: Arguments) -> str | None:
             level = (found.group(1) or found.group(2)).lower()
             return SHORT_LEVELS.get(level, level)
     return None
+
+
+def is_quiet(arguments: Arguments) -> bool:
+    """True when a call is given a level below warning."""
+    given = (*arguments.positional, *arguments.named.values())
+    return any(n.end_byte - n.start_byte < 100 and QUIET_LEVEL.search(text_of(n)) for n in given)
 
 
 def receiver_of(node: Node | None) -> str:
@@ -231,13 +239,16 @@ class State:
             if rule.goes_to == LOG:
                 extras = [n for n in arguments.positional if n.start_byte > picked.end_byte]
                 message.values += self.pack.telling_values(extras)
+        if rule.placeholders and message is not None:
+            message.values += PLACEHOLDER.findall(message.literal)
+        level = None if rule.goes_to == CALLER else level_of(re.split(r"->|::|\.", call)[-1], arguments)
+        silent = level is None and (rule.needs_level or (rule.goes_to == LOG and is_quiet(arguments)))
         cause = has_cause or rule.has_cause or mentions(arguments.source, self.error_names())
         if rule.text_only and not (cause or (message and message.literal.strip())):
             return
         report = Report(
             line_of(node), text_of(node), call, rule.goes_to, message, cause,
-            self.function, self.handler, rule.scored, rule.listed,
-            None if rule.goes_to == CALLER else level_of(re.split(r"->|\.", call)[-1], arguments),
+            self.function, self.handler, rule.scored and not silent, rule.listed and not silent, level,
         )
         self.facts.reports.append(report)
         if self.handler is not None:
@@ -249,4 +260,5 @@ class State:
 
 RAISED = CallRule(names=frozenset(), goes_to=CALLER, keyword="message")
 RAISED_UNREAD = CallRule(names=frozenset(), goes_to=CALLER, message=None, scored=False)
-CONSTRAINT = CallRule(names=frozenset(), goes_to=SCREEN)
+CONSTRAINT = CallRule(names=frozenset(), goes_to=SCREEN, placeholders=True)
+NOTED = CallRule(names=frozenset(), goes_to=LOG, scored=False, listed=False)

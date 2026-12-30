@@ -23,6 +23,8 @@ class CallRule:
     remaining arguments must match: those after the message, so its own words
     never count. `text_only` leaves out a call given no text, such as an exit
     with a number. `listed` says whether the call is an error message at all.
+    `needs_level` makes it one only when it is given a level of warning or above.
+    `placeholders` counts names such as `%value` in the text as values.
     """
 
     names: frozenset[str]
@@ -36,6 +38,8 @@ class CallRule:
     scored: bool = True
     text_only: bool = False
     listed: bool = True
+    needs_level: bool = False
+    placeholders: bool = False
 
     def matches(self, receiver: str, name: str, arguments: ArgumentsAfter) -> bool:
         if name not in self.names:
@@ -76,6 +80,8 @@ def _call_rule(entry: dict) -> CallRule:
         scored=entry.get("scored", True),
         text_only=entry.get("text_only", False),
         listed=entry.get("listed", entry.get("scored", True)),
+        needs_level=entry.get("needs_level", False),
+        placeholders=entry.get("placeholders", False),
     )
 
 

@@ -20,7 +20,7 @@ PLACES = {
 }
 
 
-def _clean(text: str, limit: int = 160) -> str:
+def clean(text: str, limit: int = 160) -> str:
     """One printable line. Scanned code must not send control codes to a terminal."""
     line = " ".join(text.split())
     line = "".join(c if c.isprintable() else "?" for c in line)
@@ -34,17 +34,17 @@ def as_text(
     order = {name: -i for i, name in enumerate(SEVERITIES)}
     findings = sorted(findings, key=lambda f: (order[f.severity], f.path, f.line))
     for finding in findings[:limit] if limit else findings:
-        lines.append(f"{_clean(finding.path)}:{finding.line}  {finding.severity}  {finding.rule}")
-        lines.append(f"    {_clean(finding.problem, 300)}")
+        lines.append(f"{clean(finding.path)}:{finding.line}  {finding.severity}  {finding.rule}")
+        lines.append(f"    {clean(finding.problem, 300)}")
         if finding.goes_to:
             lines.append(f"    Goes to: {PLACES[finding.goes_to]}")
-        lines.append(f"    Try: {_clean(finding.suggestion, 300)}")
+        lines.append(f"    Try: {clean(finding.suggestion, 300)}")
         lines.append("")
     if limit and len(findings) > limit:
         lines += [f"{len(findings) - limit} more not shown. Use --limit 0 to see all of them.", ""]
     if where:
         lines.append("Every place an error is reported:")
-        lines += [f"    {_clean(p.path)}:{p.line}  {PLACES[p.goes_to]}  {_clean(p.call, 80)}" for p in result.places]
+        lines += [f"    {clean(p.path)}:{p.line}  {PLACES[p.goes_to]}  {clean(p.call, 80)}" for p in result.places]
         lines.append("")
 
     if all_messages:
@@ -66,13 +66,13 @@ def as_text(
         lines.append(f"Messages not judged: {result.not_judged}")
     if result.partly_read:
         lines.append(f"Read only in part, the syntax was not understood: {len(result.partly_read)}")
-        lines += [f"    {_clean(path)}" for path in result.partly_read[:10]]
+        lines += [f"    {clean(path)}" for path in result.partly_read[:10]]
     if result.skipped_folders:
         lines.append(f"Folders left out: {len(result.skipped_folders)} (--format json lists them)")
     if result.links:
         lines.append(f"NOT CHECKED, links are not followed: {len(result.links)}")
-        lines += [f"    {_clean(path)}" for path in result.links[:10]]
-    lines += [f"NOT CHECKED: {_clean(problem)}" for problem in result.problems]
+        lines += [f"    {clean(path)}" for path in result.links[:10]]
+    lines += [f"NOT CHECKED: {clean(problem)}" for problem in result.problems]
     lines += [_not_read(name, count) for name, count in result.unchecked.most_common()]
     return "\n".join(lines) + "\n"
 
@@ -90,9 +90,9 @@ def _message_list(messages: list[MessageEntry]) -> list[str]:
     for message in messages:
         if message.path != path:
             path = message.path
-            lines.append(f"  {_clean(path)}")
-        text = f'"{_clean(message.text)}"' if message.text else f"({message.reason or 'no text'})"
-        lines.append(f"    {message.line}  {message.status}  {_clean(message.call, 80)}  {text}")
+            lines.append(f"  {clean(path)}")
+        text = f'"{clean(message.text)}"' if message.text else f"({message.reason or 'no text'})"
+        lines.append(f"    {message.line}  {message.status}  {clean(message.call, 80)}  {text}")
     counts = Counter(m.status for m in messages)
     lines.append(
         f"Error messages: {len(messages)} ({counts[GOOD]} good, {counts[PROBLEM]} with a problem, "

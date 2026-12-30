@@ -54,7 +54,7 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
                 add(
                     "lost-cause",
                     # Python only drops the cause when told to with `from None`.
-                    "medium" if path.endswith((".py", ".pyw")) else "high",
+                    "medium" if language == "Python" else "high",
                     line, source, handler.function,
                     "A new error is raised here and the one that caused it is dropped.",
                     suggestion="Pass the caught error along as the cause of the new one.",
@@ -140,4 +140,4 @@ def _add_fingerprints(items: list[Finding] | list[MessageEntry]) -> None:
         kind = item.rule if isinstance(item, Finding) else "message"
         key = "\0".join((kind, item.path, item.function, source))
         seen[key] += 1
-        item.fingerprint = hashlib.sha256(f"{key}\0{seen[key]}".encode()).hexdigest()[:20]
+        item.fingerprint = hashlib.sha256(f"{key}\0{seen[key]}".encode("utf-8", "surrogateescape")).hexdigest()[:20]

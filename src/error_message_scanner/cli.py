@@ -63,9 +63,9 @@ def main(argv: list[str] | None = None) -> int:
             baseline.write(options.write_baseline, result.findings)
             print(f"Recorded {len(result.findings)} findings in {options.write_baseline}.")
             for problem in result.problems:
-                print(f"NOT CHECKED: {problem}", file=sys.stderr)
+                print(f"NOT CHECKED: {output.clean(problem)}", file=sys.stderr)
             for path in result.partly_read:
-                print(f"Read only in part, the syntax was not understood: {path}", file=sys.stderr)
+                print(f"Read only in part, the syntax was not understood: {output.clean(path)}", file=sys.stderr)
             if result.nothing_read:
                 print("None of the code here is in a language this scanner reads.", file=sys.stderr)
             return 2 if unfinished(result) else 0

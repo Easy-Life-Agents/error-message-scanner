@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 import time
 
 import pytest
@@ -214,3 +216,59 @@ def test_an_odd_file_does_not_slow_the_list():
     started = time.monotonic()
     assert len(messages("a.py", code)) == 5_001
     assert time.monotonic() - started < 10
+
+
+def test_a_script_with_no_extension_is_judged_by_its_language(tmp_path):
+    code = "try:\n  f()\nexcept OSError:\n  raise X('Could not open file_a, check it') from None\n"
+    (tmp_path / "tool").write_text("#!/usr/bin/env python3\n" + code)
+    assert [(f.rule, f.severity) for f in scan(tmp_path).findings] == [("lost-cause", "medium")]
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user who can be refused")
+def test_an_unreadable_file_matters_only_when_it_is_code(tmp_path):
+    (tmp_path / "a.log").write_text("x")
+    (tmp_path / "a.log").chmod(0)
+    assert scan(tmp_path).problems == []
+    (tmp_path / "b.py").write_text("x = 1")
+    (tmp_path / "b.py").chmod(0)
+    assert len(scan(tmp_path).problems) == 1
+
+
+def test_a_catch_that_sends_a_notice_is_not_silent():
+    code = "try { f(); } catch (\\Exception $e) { trigger_error('Cache rebuild skipped', E_USER_NOTICE); }"
+    result = scan_source("a.php", ("<?php " + code).encode())
+    assert (result.findings, result.messages) == ([], [])
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs file names that are only bytes")
+def test_a_file_name_that_is_not_text_is_still_scanned(tmp_path, capsys):
+    with open(os.fsencode(tmp_path) + b"/a\xff.py", "w") as file:
+        file.write("raise ValueError(f'The port {port} is not free, choose another')\n")
+    assert run(capsys, tmp_path, "--all-messages")[0] == 0
+
+
+def test_constraint_placeholders_name_the_item():
+    [found] = messages("a.php", "class A extends Constraint { public $message = 'The SKU %value is already taken.'; }")
+    assert found.status == "good"
+
+
+@pytest.mark.parametrize(
+    "name, code, level",
+    [
+        ("a.php", "$logger->log(LogLevel::ERROR, 'Low');", "error"),
+        ("a.php", "$logger->log(RfcLogLevel::WARNING, 'Low');", "warning"),
+        ("a.py", "logger.log(logging.CRITICAL, 'Low')\n", "critical"),
+        ("a.php", "$logger->log(LogLevel::INFO, 'Low');", None),
+        ("a.php", "$logger->log($level, 'Low');", None),
+        ("a.php", "watchdog('cron', 'Done', array(), WATCHDOG_NOTICE);", None),
+        ("a.php", "syslog(LOG_INFO, 'Done');", None),
+    ],
+)
+def test_a_given_level_decides_what_is_an_error(name, code, level):
+    assert [m.level for m in messages(name, code, "drupal")] == ([level] if level else [])
+
+
+def test_file_names_cannot_send_control_codes_when_a_baseline_is_written(tmp_path, capsys):
+    (tmp_path / "a\x1b[31m.py").write_text("def (:\n")
+    main([str(tmp_path), "--write-baseline", str(tmp_path / "b.json")])
+    assert "\x1b" not in capsys.readouterr().err

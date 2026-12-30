@@ -1,7 +1,8 @@
 {
   "calls": [
     {"names": ["emergency", "alert", "critical", "error", "warning"], "receiver": "(?i)logger_?\\.?factory.*->\\s*get\\(.*\\)$", "goes_to": "log", "keyword": "message"},
-    {"names": ["notice", "info", "debug", "log"], "receiver": "(?i)logger_?\\.?factory.*->\\s*get\\(.*\\)$", "goes_to": "log", "scored": false},
+    {"names": ["notice", "info", "debug"], "receiver": "(?i)logger_?\\.?factory.*->\\s*get\\(.*\\)$", "goes_to": "log", "scored": false},
+    {"names": ["log"], "receiver": "(?i)logger_?\\.?factory.*->\\s*get\\(.*\\)$", "goes_to": "log", "message": 1, "keyword": "message", "needs_level": true},
     {"names": ["addError", "addWarning"], "receiver": "(?i)messenger(\\(\\))?$", "goes_to": "screen", "keyword": "message"},
     {"names": ["addMessage"], "receiver": "(?i)messenger(\\(\\))?$", "requires": "(?i)error|warning", "goes_to": "screen", "keyword": "message"},
     {"names": ["setErrorByName", "setError"], "receiver": "(?i)form_?state$", "goes_to": "screen", "message": 1, "keyword": "message"},

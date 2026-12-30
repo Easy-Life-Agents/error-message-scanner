@@ -10,6 +10,7 @@ from ..rules import CallRule, Rules
 from .base import (
     CONSTRAINT,
     MAX_DEPTH,
+    NOTED,
     RAISED,
     RAISED_UNREAD,
     Arguments,
@@ -110,6 +111,7 @@ class PhpPack(LanguagePack):
         arguments = self._arguments(node.child_by_field_name("arguments"))
         rule = state.rules.find_call(receiver, name, arguments)
         if self._is_notice(node):
+            state.report(node, name, NOTED, arguments, False)
             return
         if rule is not None:
             state.report(node, f"{receiver}->{name}" if receiver else name, rule, arguments, False)

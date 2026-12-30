@@ -210,7 +210,9 @@ def scan(
         try:
             language = language_of(file)
         except OSError as error:
-            result.problems.append(f"{shown}: could not be read ({error.strerror})")
+            # Its name does not say it is code, so it only matters when it can be run.
+            if os.access(file, os.X_OK) or file == root:
+                result.problems.append(f"{shown}: could not be read ({error.strerror})")
             return
         if language in BY_NAME:
             work.append((str(file), shown, ("drupal",) if drupal else (), language, all_messages))
