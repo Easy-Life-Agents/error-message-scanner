@@ -2,6 +2,8 @@
 
 Finds errors that are hidden and error messages that are too vague to debug, in any folder of code.
 
+![The report in a terminal: two problems in Order.php, each with its code, what is wrong, who gets the message and how to fix it](https://raw.githubusercontent.com/Easy-Life-Agents/error-message-scanner/main/images/report.png)
+
 "Save failed" tells you very little. "Could not save invoice 412: the database is locked. Try again in a
 minute." tells you what was being done, to what, why it failed and what to do next. This program reads code and
 shows where the first kind is, and where an error is caught and never reported at all.
