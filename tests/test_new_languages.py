@@ -72,8 +72,12 @@ def test_elements_are_read_in_tsx():
 
 
 def test_the_suggestion_names_a_typed_parameter():
-    code = "class A { private load = async (userId: string, b?: B): Promise<void> => { throw new Error('Failed') } }"
-    assert "Could not load {userId}" in scan_source("a.ts", code.encode()).findings[0].suggestion
+    code = (
+        "class A { private load = async (userId: string, b?: B): Promise<void> => "
+        "{ try { f() } catch (e) { throw new Error('Failed', { cause: e }) } } }"
+    )
+    [finding] = scan_source("a.ts", code.encode()).findings
+    assert finding.suggested_message == "Could not load the user ID {userId}: {e.message}."
 
 
 # HTML

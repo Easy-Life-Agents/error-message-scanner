@@ -150,9 +150,9 @@ def test_a_translated_text_that_is_only_named_is_not_judged():
 def test_suggestions_use_the_names_in_the_code():
     code = "const saveInvoice = async (password, invoiceId) => { try { f(); } catch (err) { console.warn(err); } }"
     [finding] = js(code).findings
-    assert finding.suggestion == "Could not save invoice {invoiceId}: {err}. [what to do next]"
+    assert finding.suggested_message == "Could not save the invoice {invoiceId}: {err.message}."
     [finding] = java("try { f(); } catch (IOException e) { e.printStackTrace(); }").findings
-    assert finding.suggestion == "Could not save {invoiceId}: {e}. [what to do next]"
+    assert finding.suggested_message == "Could not save the invoice ID {invoiceId}: {e.getMessage()}."
 
 
 def test_each_language_has_its_part(tmp_path):

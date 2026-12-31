@@ -163,6 +163,10 @@ The code is only read, but it can be written to slow a scan down or to fool whoe
         20  problem  raise ValueError  "Failed"
         31  not-judged  raise ValueError  (Its text is held in a variable or made by another call.)
 
+Each finding also has a `suggested_message`: a better message as a whole, such as "The path {$path} is invalid. Check
+its value." It is made from the words and values in the code. When those do not tell enough it is empty, and
+`suggestion` says what the message lacks.
+
 With `--format json` they are under `messages`, each with its text, place, level, who sees it, score and the
 findings about it. Every finding and message names its language, and `languages` has the totals of each. The exit code still depends on the findings only. A baseline hides findings, not messages.
 

@@ -123,6 +123,8 @@ class Report:
     # An error message, even when its text cannot be judged. False for notices and debug lines.
     listed: bool = True
     level: str | None = None
+    # The tests that led here, nearest first.
+    conditions: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -198,4 +200,6 @@ class Finding:
     score: int | None = None
     missing: list[str] = field(default_factory=list)
     language: str = ""
+    # A better message as a whole, or empty when the code does not tell enough to write one.
+    suggested_message: str = ""
     fingerprint: str = ""

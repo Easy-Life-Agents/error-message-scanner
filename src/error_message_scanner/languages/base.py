@@ -18,6 +18,12 @@ MAX_DEPTH = 100
 # A comment starting further right than this stands beside code.
 MAX_INDENT = 500
 MAX_RECEIVER = 1000
+# How far around a report its tests are looked for, how many are kept, and how long one may be.
+MAX_STEPS = 60
+MAX_TESTS = 3
+MAX_TEST = 300
+ELSE = "else_clause"
+ELSE_IF = frozenset({"else_if_clause", "elif_clause"})
 # Names kept for one caught error.
 MAX_NAMES = 200
 NAME = re.compile(r"[\w$]+")
@@ -248,6 +254,25 @@ class State:
         """The nodes around this one, nearest first."""
         return self.above.nodes() if self.above is not None else iter(())
 
+    def conditions(self) -> list[str]:
+        """The tests that hold at this place, nearest first. The test before an `else` does not hold in it."""
+        found: list[str] = []
+        inner, in_else = -1, False
+        for steps, node in enumerate(self.around()):
+            if steps > MAX_STEPS or len(found) == MAX_TESTS or node.type in self.pack.function_types:
+                break
+            if node.type == ELSE:
+                in_else = True
+            else:
+                test, other = node.child_by_field_name("condition"), node.child_by_field_name("alternative")
+                if test is not None:
+                    in_else = in_else or (other is not None and other.start_byte == inner)
+                    if not in_else and test.start_byte != inner and test.end_byte - test.start_byte <= MAX_TEST:
+                        found.append(text_of(test))
+                    in_else = node.type in ELSE_IF
+            inner = node.start_byte
+        return found
+
     def error_names(self) -> set[str]:
         if self.handler is None:
             return set()
@@ -317,6 +342,7 @@ class State:
         report = Report(
             line_of(node), text_of(node), call, rule.goes_to, message, cause,
             self.function, self.handler, rule.scored and not unjudged, rule.listed and not silent, level,
+            self.conditions(),
         )
         self.facts.reports.append(report)
         if self.handler is not None:

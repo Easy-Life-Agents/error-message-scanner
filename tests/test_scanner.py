@@ -85,7 +85,7 @@ def test_suggestion_uses_names_and_never_private_ones():
         "  try:\n    f()\n  except OSError as exc:\n    log.error('Failed')\n"
     )
     [finding] = python(code).findings
-    assert finding.suggestion == "Could not save invoice {invoice_id}: {exc}. [what to do next]"
+    assert finding.suggestion == finding.suggested_message == "Could not save the invoice {invoice_id}: {exc}."
     assert "password" not in finding.suggestion
 
 

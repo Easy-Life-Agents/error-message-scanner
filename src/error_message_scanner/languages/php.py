@@ -203,7 +203,9 @@ class PhpPack(LanguagePack):
                 elif child.type in ("heredoc_body", "nowdoc_body"):
                     go(child)
                 elif child.type == "escape_sequence":
-                    message.add_literal(" ")
+                    # A quote or a backslash is itself, and any other stands for a space or a code.
+                    escaped = text_of(child)
+                    message.add_literal(escaped[1] if escaped[1:] in ("'", '"', "\\", "$") else " ")
                 elif child.type not in ("heredoc_start", "heredoc_end"):
                     message.add_value(text_of(child))
         elif node.type == "parenthesized_expression":

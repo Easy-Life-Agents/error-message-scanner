@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
+from collections.abc import Sequence
 
 from .model import GOOD, NOT_JUDGED, PROBLEM, FileFacts, Finding, Function, Handler, MessageEntry, Report
-from .scoring import can_judge, missing_points, shows_raw_error, suggest
+from .scoring import POINTS, can_judge, missing_points, shows_raw_error
+from .suggested import better_message, message_for_catch
 
 GENERIC_EXCEPTIONS = {"Exception", "BaseException", "RuntimeError", "ValueError", "TypeError", "ErrorException"}
 GENERIC_ERRORS = GENERIC_EXCEPTIONS | {
@@ -59,6 +61,7 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
                 "silent-catch", "high" if handler.broad else "medium", *where,
                 f"{caught} caught here and nothing is reported.",
                 suggestion="Log it with its cause, pass it on, or add a comment: error-scan: ok <reason>",
+                suggested_message=message_for_catch(handler, language),
             )
         elif not any(r.has_cause for r in handler.reports):
             for line, source in handler.unchained:
@@ -81,10 +84,13 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
     dropped = {(f.line, f.source): f for f in findings if f.rule == "lost-cause"}
     generic = GENERIC_ERRORS if language in NAMES_ERRORS else GENERIC_EXCEPTIONS
     for report in facts.reports:
-        finding, reason, score, missing = _judge(report, add, generic)
+        finding, reason, score, missing = _judge(report, add, generic, language)
+        lost = dropped.get((report.line, report.source))
+        if lost is not None and can_judge(report):
+            lost.suggested_message = finding.suggested_message if finding else better_message(report, language)
         if not report.listed:
             continue
-        about = [f for f in (finding, dropped.get((report.line, report.source))) if f is not None]
+        about = [f for f in (finding, lost) if f is not None]
         text = report.message.text.strip()[:MAX_SHOWN] if report.message and reason != IN_A_VARIABLE else ""
         entry = MessageEntry(
             text=text or None, source=report.source, language=language, path=path, line=report.line,
@@ -101,7 +107,9 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
     return sorted(findings, key=lambda f: f.line), sorted(messages, key=lambda m: m.line)
 
 
-def _judge(report: Report, add, generic: set[str]) -> tuple[Finding | None, str | None, int | None, list[str]]:
+def _judge(
+    report: Report, add, generic: set[str], language: str
+) -> tuple[Finding | None, str | None, int | None, list[str]]:
     """The finding about a report, or why there is none to give, with its score and what it lacks."""
     where = (report.line, report.source, report.function)
     if report.message is None and report.call.startswith("exit "):
@@ -116,9 +124,11 @@ def _judge(report: Report, add, generic: set[str]) -> tuple[Finding | None, str 
         if report.scored and report.call.startswith(("raise ", "throw ", "new ")):
             if raised not in generic:
                 return None, "It has no text, only the name of its type.", None, []
+            better = better_message(report, language)
             finding = add(
                 "no-message", "medium", *where, f"{raised} is raised with no message.",
-                suggestion=suggest(report), goes_to=report.goes_to, score=0,
+                suggestion=better or f"Say {_join(POINTS, 'and')}.", suggested_message=better,
+                goes_to=report.goes_to, score=0,
             )
             return finding, None if finding else ACCEPTED, 0, []
         return None, "Its text is not in this call.", None, []
@@ -126,10 +136,12 @@ def _judge(report: Report, add, generic: set[str]) -> tuple[Finding | None, str 
         return None, "Its text is only part of what is reported.", None, []
     if shows_raw_error(report):
         technical = any(h.technical for h in report.handler.chain())
+        better = better_message(report, language)
         finding = add(
             "raw-error-on-screen", "medium" if technical else "low", *where,
             "The text of a caught error is shown to a person as it is.",
-            suggestion=suggest(report), goes_to=report.goes_to,
+            suggestion=better or "Say what failed and what to do next in plain words, and put the cause in the log.",
+            suggested_message=better, goes_to=report.goes_to,
         )
         return finding, None if finding else ACCEPTED, None, []
     if not can_judge(report):
@@ -138,16 +150,18 @@ def _judge(report: Report, add, generic: set[str]) -> tuple[Finding | None, str 
     score = 4 - len(missing)
     if score > 2:
         return None, None, score, missing
+    better = better_message(report, language)
     finding = add(
         "vague-message" if score <= 1 else "weak-message", "medium" if score <= 1 else "low", *where,
         f'"{report.message.text.strip()[:MAX_SHOWN]}" does not say {_join(missing)}.',
-        suggestion=suggest(report), goes_to=report.goes_to, score=score, missing=missing,
+        suggestion=better or f"Say {_join(missing, 'and')}.", suggested_message=better,
+        goes_to=report.goes_to, score=score, missing=missing,
     )
     return finding, None if finding else ACCEPTED, score, missing
 
 
-def _join(parts: list[str]) -> str:
-    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " or " + parts[-1]
+def _join(parts: Sequence[str], last: str = "or") -> str:
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + f" {last} " + parts[-1]
 
 
 def _add_fingerprints(items: list[Finding] | list[MessageEntry]) -> None:
