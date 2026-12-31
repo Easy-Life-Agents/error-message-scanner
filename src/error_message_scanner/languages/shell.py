@@ -62,6 +62,8 @@ class ShellPack(LanguagePack):
     function_types = frozenset({"function_definition"})
     nesting_types = frozenset({"command_substitution", "subshell", "compound_statement", "string"})
 
+    text_types = frozenset({"string", "raw_string", "ansi_c_string"})
+
     def grammar(self, extension: str = "") -> object:
         return tree_sitter_bash.language()
 
@@ -72,6 +74,7 @@ class ShellPack(LanguagePack):
         if node.type in BLOCKS:
             self._visit_block(node, state)
         elif node.type == "command":
+            state.note_call(node, self._name(node))
             self._visit_command(node, state)
 
     # What a script says

@@ -109,14 +109,14 @@ def test_a_file_that_keeps_the_search_busy_is_counted(tmp_path, monkeypatch):
 
 def test_the_time_of_a_file_counts_for_all_its_turns(tmp_path, monkeypatch):
     put(tmp_path, TWO)
-    real = scan_module._scan_file
+    real = scan_module._scan_file_apart
 
-    def slow(job, known=None):
-        result = real(job, known)
+    def slow(job, known=None, search=None):
+        result = real(job, known, search)
         result.seconds = scan_module.MAX_SECONDS + 1
         return result
 
-    monkeypatch.setattr(scan_module, "_scan_file", slow)
+    monkeypatch.setattr(scan_module, "_scan_file_apart", slow)
     assert scan(tmp_path).problems == [NOT_LOOKED_UP]
 
 

@@ -6,12 +6,13 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from .linked import Links
+from .linked import Key, Links, Step
 
 if TYPE_CHECKING:
     from tree_sitter import Node
 
     from .languages.follow import Held, Names
+    from .search import Hit
 
 LOG = "log"
 SCREEN = "screen"
@@ -156,6 +157,8 @@ class Report:
     made_by: str = ""
     # True when a comment beside the text gives a reason for it.
     accepted: bool = False
+    # The function that this call hands its text to, with its file.
+    leads_to: Key | None = None
 
 
 @dataclass
@@ -187,7 +190,7 @@ class MessageEntry:
     call: str
     level: str | None
     goes_to: str
-    status: str
+    status: str | None
     reason: str | None = None
     score: int | None = None
     missing: list[str] = field(default_factory=list)
@@ -196,6 +199,32 @@ class MessageEntry:
     written_line: int | None = None
     findings: list[str] = field(default_factory=list)
     fingerprint: str = ""
+    # As for a finding.
+    passed_through: list[Step] = field(default_factory=list)
+    other_ends: int = 0
+    leads_to: Key | None = None
+    # How it fits what somebody looks for. Not in a report as it is.
+    hits: list[Hit] = field(default_factory=list)
+
+
+@dataclass
+class PlainText:
+    """A text that is looked for and is no error message, such as one that a function returns."""
+
+    line: int
+    text: str
+    source: str
+    function: str
+    hits: list[Hit]
+
+
+@dataclass
+class Call:
+    """A call to a function whose callers are looked for."""
+
+    line: int
+    name: str
+    function: str
 
 
 @dataclass
@@ -217,6 +246,11 @@ class FileFacts:
     root: Node | None = None
     held: list[Held] = field(default_factory=list)
     judged: set[tuple[str, str]] = field(default_factory=set)
+    # Only filled when somebody looks for a text or a place.
+    texts: list[PlainText] = field(default_factory=list)
+    calls: list[Call] = field(default_factory=list)
+    # The innermost function around each line looked for.
+    around: dict[int, str] = field(default_factory=dict)
 
     def has_room(self, size: int) -> bool:
         """Counts one more record. Nested code repeats the text inside it, so a small file can ask for gigabytes."""
@@ -248,3 +282,9 @@ class Finding:
     fingerprint: str = ""
     # The name that versions before 0.4.0 gave it. Only for a baseline written by one of them, and not in a report.
     old_fingerprint: str = ""
+    # The places from where the text is written to where it is reported, when functions hand it on, and how many other
+    # places report it as well.
+    passed_through: list[Step] = field(default_factory=list)
+    other_ends: int = 0
+    # The function it is handed to first. Only until the way is known, and not in a report.
+    leads_to: Key | None = None

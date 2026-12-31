@@ -13,8 +13,9 @@ import re
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
-from ..model import SCREEN, FileFacts, Function, Handler, Message, Report, Suppression
+from ..model import SCREEN, FileFacts, Function, Handler, Message, PlainText, Report, Suppression
 from ..rules import Rules
+from ..search import LEAST_WORDS_PLAIN, MOST, Search, texts_on_line
 from ..words import MISSING_TEMPLATE
 from .base import ACCEPT, PLACEHOLDER, LanguagePack
 from .javascript import JavaScriptPack
@@ -79,6 +80,7 @@ HOLDS_MESSAGE = re.compile(
 )
 # A reason given in an HTML comment.
 HTML_REASON = re.compile(r"<!--\s*+(error-scan:\s*+ok\b[^\n]{0,500}?)-->", re.IGNORECASE)
+REMARK = re.compile(r"<!--.*?(?:-->|\Z)|\{#.*?(?:#\}|\Z)", re.DOTALL)
 # Twig that writes code of its own into a script. It is kept there as a comment.
 WRITES_CODE = {"include", "block", "embed"}
 BRANCHES = {"if", "for"}
@@ -260,6 +262,8 @@ class Template:
                 place = end
         self._read_scripts(scripts, rules)
         self._read_comments()
+        if rules.search is not None and rules.search.texts:
+            self._look_for(rules.search)
         self.facts.reports.sort(key=lambda report: report.line)
         return self.facts
 
@@ -432,6 +436,16 @@ class Template:
                 )
             )
 
+    def _look_for(self, search: Search) -> None:
+        """Notes the lines that hold a text somebody looks for. A page has text without a mark around it."""
+        shown = REMARK.sub(lambda remark: "\n" * remark.group().count("\n"), self.source)
+        for line, code in enumerate(shown.split("\n"), 1):
+            for text in texts_on_line(code[:MOST]):
+                hits = search.hits(text, LEAST_WORDS_PLAIN)
+                if hits and self.facts.has_room(len(text)):
+                    self.facts.texts.append(PlainText(line, text, code.strip()[:MOST], "", hits))
+                    break
+
     def _read_scripts(self, pack: JavaScriptPack, rules: Rules) -> None:
         """Reads every script in one go, each on its own lines."""
         if not self.scripts:
@@ -466,6 +480,8 @@ class Template:
         self.facts.reports += found.reports
         self.facts.handlers += found.handlers
         self.facts.accepted |= found.accepted
+        self.facts.calls += found.calls
+        self.facts.around |= found.around
         self.facts.partly_read |= found.partly_read
         if self.stand is None:
             # A script with Twig in it has names that only this program made up.

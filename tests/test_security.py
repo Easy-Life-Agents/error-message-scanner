@@ -574,7 +574,7 @@ def test_a_file_with_too_much_to_report_is_named(tmp_path, monkeypatch):
 def test_the_size_counted_is_the_size_written(tmp_path, capsys):
     text = "try:\n    f()\nexcept Exception:\n    '" + "#\U0001f600\x01" * 300 + "'\n    pass\n"
     (tmp_path / "a.py").write_text(text * 20)
-    counted = scan_module._scan_file((str(tmp_path / "a.py"), "a.py", (), "Python", True)).size
+    counted = scan_module._scan_file_apart((str(tmp_path / "a.py"), "a.py", (), "Python", True)).size
     main([str(tmp_path), "--format", "json"])
     assert 0.9 < counted / len(capsys.readouterr().out) < 1.2
 
@@ -633,7 +633,7 @@ def test_a_link_put_in_place_of_a_file_is_not_followed(tmp_path):
     (tmp_path / "secret.py").write_text("raise Exception('secret')\n")
     (tmp_path / "a.py").symlink_to(tmp_path / "secret.py")
     given = (str(tmp_path / "a.py"), "a.py", (), "Python", True)
-    assert scan_module._scan_file(given).problem.startswith("a.py: could not be read")
+    assert scan_module._scan_file_apart(given).problem.startswith("a.py: could not be read")
     # The one file a person names may be a link.
     named = scan(tmp_path / "a.py")
     assert not named.problems and named.languages["Python"] == 1
@@ -782,6 +782,6 @@ def test_a_folder_swapped_for_a_link_is_not_followed(tmp_path):
     (tmp_path / "private" / "a.py").write_text("raise Exception('secret')\n")
     (tmp_path / "sub").symlink_to("private")
     given = (str(tmp_path / "sub" / "a.py"), "sub/a.py", (), "Python", True)
-    assert "replaced by a link while the scan ran" in scan_module._scan_file(given).problem
+    assert "replaced by a link while the scan ran" in scan_module._scan_file_apart(given).problem
     # A folder the person names may be a link, or be under one.
     assert scan(tmp_path / "sub").languages["Python"] == 1

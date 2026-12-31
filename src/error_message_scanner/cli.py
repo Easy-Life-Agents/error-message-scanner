@@ -11,10 +11,14 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import __version__, baseline, colors, output
+from .find import MOST_LOOKED_FOR, look, place_of
 from .model import SEVERITIES
 from .scan import BY_NAME, MAX_SCAN_SECONDS, ScanResult, scan
+from .search import Search
 from .workers import end_with_parent
 
+# What is read from another program, in bytes.
+MOST_READ = 1_000_000
 # Set by the Composer package's launcher, which cannot pass a signal on.
 END_WITH_PARENT = "ERROR_MESSAGE_SCANNER_ENDS_WITH_PARENT"
 
@@ -51,7 +55,18 @@ def _parser() -> argparse.ArgumentParser:
         epilog="When it ends, the exit code tells a build what happened. 0: nothing to fix. 1: there are problems, see "
         "--fail-on. 2: not everything could be checked, and the report says why.",
     )
-    parser.add_argument("path", type=Path, help="the folder or file to scan")
+    parser.add_argument(
+        "path", type=Path, nargs="+", help="the folder or file to scan; a search can have several of them"
+    )
+    parser.add_argument(
+        "--find", action="append", default=[], metavar="TEXT",
+        help="show where this message comes from, instead of the problems: a line of a log or any part of it; may be "
+        "repeated, and - reads the lines from another program",
+    )
+    parser.add_argument(
+        "--find-at", action="append", default=[], metavar="FILE:LINE",
+        help="show what is reported at this place, as a log or an error names it; may be repeated",
+    )
     parser.add_argument(
         "--format", choices=("text", "json"), default="text",
         help="text is for reading, and json is for another program (text)",
@@ -68,7 +83,8 @@ def _parser() -> argparse.ArgumentParser:
         help="check only this language, such as PHP; may be repeated",
     )
     parser.add_argument(
-        "--limit", type=_count, default=50, help="how many problems to show for each language, 0 for all (50)"
+        "--limit", type=_count, default=50,
+        help="how many problems to show for each language, or places for each search, 0 for all (50)",
     )
     parser.add_argument(
         "--exclude", action="append", default=[], metavar="PATTERN",
@@ -82,7 +98,7 @@ def _parser() -> argparse.ArgumentParser:
         help="save the problems of today in this file, so that --baseline can leave them out later",
     )
     parser.add_argument(
-        "--fail-on", choices=(*SEVERITIES, "never"), default="medium",
+        "--fail-on", choices=(*SEVERITIES, "never"),
         help="how bad a problem has to be for exit code 1: low is minor, medium is important, high is serious (medium)",
     )
     parser.add_argument(
@@ -181,15 +197,88 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
+def _wanted(parser: _Parser, options: argparse.Namespace) -> tuple[list[str], list[tuple[str, int]]]:
+    """What to look for, each once. A text of `-` stands for the lines that another program gives."""
+    texts: list[str] = []
+    for text in options.find:
+        if text != "-":
+            texts.append(text)
+            continue
+        if sys.stdin is None:
+            parser.error("--find - reads what to look for from another program, and there is nothing to read.")
+        # Bytes, as a log can hold anything.
+        given = sys.stdin.buffer.read(MOST_READ + 1)
+        if len(given) > MOST_READ:
+            parser.error("What --find - was given is too long. Give the lines that matter, for example with tail.")
+        texts += given.decode("utf-8", "replace").splitlines()
+    texts = list(dict.fromkeys(text.strip() for text in texts if text.strip()))
+    places = []
+    for text in options.find_at:
+        place = place_of(text)
+        if place is None:
+            shown = output.clean(text, 80)
+            parser.error(f"--find-at needs a file and a line, as in src/order.php:42, and not {shown!r}")
+        places.append(place)
+    places = list(dict.fromkeys(places))
+    if not texts and not places:
+        parser.error("--find was given no text to look for.")
+    if len(texts) + len(places) > MOST_LOOKED_FOR:
+        parser.error(
+            f"{len(texts) + len(places):,} things to look for are too many, the most is {MOST_LOOKED_FOR}. "
+            "For a log, give its last lines, for example with tail."
+        )
+    return texts, places
+
+
+def _find(parser: _Parser, options: argparse.Namespace) -> int:
+    """Shows where messages come from. Code 0 also when there is nothing, as that is an answer."""
+    for name in ("baseline", "write_baseline", "all_messages", "fail_on"):
+        if getattr(options, name):
+            parser.error(f"--{name.replace('_', '-')} is for a scan and cannot be used in a search.")
+    texts, places = _wanted(parser, options)
+
+    def one_folder(folder: Path, search: Search, seconds: float) -> ScanResult:
+        return scan(
+            folder, options.exclude, languages=options.language, apart=True, seconds=seconds, search=search,
+        )
+
+    answer = look(options.path, texts, places, one_folder, options.limit, options.time_limit)
+    unfinished = answer.problems or answer.nothing_read or any(
+        result.problems or (result.partly_read and not options.allow_partial) for result in answer.results
+    )
+    if options.format == "json":
+        text = output.found_as_json(answer)
+    else:
+        text = output.found_as_text(
+            answer, colors.Paint(colors.wanted(options.color), colors.drawn(), colors.width())
+        )
+        if unfinished:
+            why = "Not everything could be checked, so this ends with exit code 2. The lines above say why."
+            text += "\n" + "\n".join(output.wrapped(why, colors.width(), "")) + "\n"
+    return 2 if not _write(text) or unfinished else 0
+
+
 def _main(argv: list[str] | None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             # Scanned code can hold characters this console cannot show.
             stream.reconfigure(errors="replace")
-    options = _parser().parse_args(argv)
-    if wrong := _why_not_there(options.path):
-        print(wrong, file=sys.stderr)
-        return 2
+    parser = _parser()
+    # Folders may stand before and after the options.
+    options = parser.parse_intermixed_args(argv)
+    search = bool(options.find or options.find_at)
+    if len(options.path) > 1 and not search:
+        parser.error(
+            f"Only one folder can be scanned at a time, and there is a second one: {options.path[1]}. "
+            "A search with --find or --find-at can have several."
+        )
+    for path in options.path:
+        if wrong := _why_not_there(path):
+            print(wrong, file=sys.stderr)
+            return 2
+    if search:
+        return _find(parser, options)
+    options.path = options.path[0]
 
     if options.where:
         print("--where is no longer needed: the report always says who gets a message.", file=sys.stderr)
@@ -242,5 +331,5 @@ def _main(argv: list[str] | None) -> int:
         return 2
     if options.fail_on == "never":
         return 0
-    floor = SEVERITIES.index(options.fail_on)
+    floor = SEVERITIES.index(options.fail_on or "medium")
     return int(any(SEVERITIES.index(f.severity) >= floor for f in new))

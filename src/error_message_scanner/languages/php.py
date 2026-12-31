@@ -274,6 +274,7 @@ class PhpPack(LanguagePack):
 
     def _visit_call(self, node: Node, state: State) -> None:
         receiver, name = self._split(node)
+        state.note_call(node, name)
         arguments = self._arguments(node.child_by_field_name("arguments"))
         for place, given in enumerate(arguments.positional):
             if given.type == "variable_name":
