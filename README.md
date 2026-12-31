@@ -175,6 +175,8 @@ Put the reason beside the code, or on the line above it. A reason is required.
 
 A reason beside a text that is kept in a constant holds wherever that constant is used, also in other files.
 
+Write your own reason: `<your reason>` itself is not one.
+
 In HTML, Twig and Svelte it can be an HTML comment: `<!-- error-scan: ok fixed text -->`.
 
 ### Start with an old code base
@@ -212,6 +214,9 @@ package does the same with `vendor/bin/error-message-scanner . --baseline errors
 
 A scan that could not read everything ends with code 2, so a build never passes because a file was left out.
 
+The report shows the lines of code it is about. If more people can read the log of your build than can read your code,
+keep the report out of that log.
+
 ## Scanning code you do not trust
 
 The code is only read, but it can be written to slow a scan down or to fool whoever reads the report.
@@ -223,8 +228,9 @@ The code is only read, but it can be written to slow a scan down or to fool whoe
   says when one of these was reached.
 - What one file and one whole scan can add to a report is limited, and the report says when that happens.
 - A baseline is not written through a link in the folder scanned, or in the Git repository that folder is part of.
-- The JSON holds pieces of the source as they are, which can include a password written in the code, or HTML. Escape
-  every value before you show it on a page, and keep the report as private as the code.
+- Both reports show pieces of the source as they are, which can include a password written in the code. Keep a report as
+  private as the code, and so the log of a build that prints one.
+- Those pieces can hold HTML. Escape every value of the JSON before you show it on a page.
 - A program that starts the scan for somebody else should set its own time and memory limits as well. To stop a scan,
   send it SIGTERM: it then ends with code 2 and leaves nothing running.
 - Where the system lets the scan start no other process, it reads the files itself. A file that crashes its parser
@@ -288,7 +294,7 @@ A finding:
 | `rule`, `severity` | The rule, and `high`, `medium` or `low`. |
 | `path`, `line`, `function`, `source` | Where it is, and the code itself. |
 | `problem` | What is wrong, in plain words. |
-| `suggestion` | How to fix it. When there is more than one way, each has a line of its own. |
+| `suggestion` | How to fix it. When there is more than one way, each has a line of its own. For `raw-error-on-screen` the lines are steps, and all of them are needed. |
 | `suggested_message` | A better message as a whole, or empty. `{name}` stands for a value. It is text to read and not code: a program that writes it into a file has to put the values in, and escape the rest, in the way of that language. |
 | `score`, `missing` | How many of the four parts the message has, and which it lacks. |
 | `goes_to` | Who gets the message: `screen`, `log`, `console` or `caller`. |

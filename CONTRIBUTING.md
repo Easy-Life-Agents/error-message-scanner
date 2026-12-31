@@ -31,7 +31,8 @@ The list is open. A language needs four things:
    another file, a reason in a comment, and a broken file. Then run the scanner on a large real project and read what it
    finds. A wrong finding is worse than a missed one.
 
-Take the language out of `UNCHECKED` in `scan.py`, and put it in the tables of `README.md` and
+Add the comment sign of the language to `SIGNS` in `words.py`, unless it is `//`: the report shows people how to write
+their reason with it. Take the language out of `UNCHECKED` in `scan.py`, and put it in the tables of `README.md` and
 `tools/composer/README.md`. A test fails when those lists and the code do not agree.
 
 ## What a finding must be

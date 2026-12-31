@@ -209,3 +209,15 @@ def test_the_note_about_braces_is_only_there_with_braces_to_explain(tmp_path, ca
     parts = report(tmp_path, capsys, {"a.php": lost}).split("Lost cause (lost-cause)")
     assert "Each { }" not in parts[1].split("SERIOUS")[0].split("IMPORTANT")[0]
     assert "new ...($message, previous: $e)" in parts[1]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "try:\n    f()\nexcept Exception:  # error-scan: ok <your reason>\n    pass\n"),
+    ("a.js", "try { f() } catch { /* error-scan: ok <your reason> */ }"),
+    ("a.html", "<!-- error-scan: ok <your reason> -->\n<div role='alert'>Failed</div>"),
+    ("a.html.twig", "{# error-scan: ok <your reason> #}\n<div role='alert'>Failed</div>"),
+    ("a.svelte", "{#await a}x{:catch}<!-- error-scan: ok <your reason> -->{/await}"),
+])
+def test_the_comment_offered_is_no_reason_until_one_is_written(name, code):
+    assert scan_source(name, code.encode()).findings
+    assert not scan_source(name, code.replace("<your reason>", "it is optional").encode()).findings
