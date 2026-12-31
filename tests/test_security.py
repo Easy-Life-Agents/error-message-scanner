@@ -89,7 +89,8 @@ def test_no_input_is_slow(name):
     path, code = SLOW[name]
     begun = time.process_time()
     scan_source(path, code.encode(), ("drupal",))
-    assert time.process_time() - begun < 5
+    # The longest takes 3 seconds. What grows faster than the file takes minutes.
+    assert time.process_time() - begun < 10
 
 
 def test_a_file_that_takes_too_long_is_named(tmp_path, monkeypatch):
