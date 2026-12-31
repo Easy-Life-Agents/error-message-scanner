@@ -106,7 +106,7 @@ def _whole_scan(
         total = wrapped(f"All languages: {files} checked. {_problems(findings, known)}", paint.width, "")
         lines += [paint.part("bold", total[0], "All languages:"), *total[1:], ""]
     if not result.languages:
-        lines.append("No code was checked.")
+        lines.append("No code was checked." if not result.unchanged else "No file that this scanner reads has changed.")
     if findings:
         lines.append(paint("bold", "What the words mean:"))
         lines += [
@@ -127,7 +127,7 @@ def _labelled(text: str, paint: Paint) -> list[str]:
 
 
 def _not_checked(result: ScanResult, paint: Paint) -> list[str]:
-    lines: list[str] = []
+    lines = [line for note in _notes(result) for line in wrapped(note, paint.width, "")]
     if result.partly_read:
         lines += _labelled(
             f"NOT FULLY CHECKED: {_files(len(result.partly_read))} with code this scanner could not understand. It may "
@@ -228,6 +228,81 @@ def _way(steps: list[Step], others: int, paint: Paint) -> list[str]:
     return lines
 
 
+def _notes(result: ScanResult) -> list[str]:
+    """What the options that were given left out or could not do."""
+    notes = []
+    if result.changed_since:
+        notes.append(
+            f"NOTE: Only files that changed since {clean(result.changed_since, 80)} are in this report. "
+            f"{_files(result.unchanged)} did not change."
+        )
+    if result.more_rounds:
+        notes.append(
+            "NOTE: Messages were followed into other files only as often as --rounds says, and there is more to find. "
+            "Leave --rounds out to go on to the end."
+        )
+    if result.not_kept:
+        notes.append(
+            f"NOTE: What was found in {_files(result.not_kept)} could not be kept with --cache: "
+            f"{clean(result.why_not_kept, 200)}. The report is complete, and the next scan takes longer."
+        )
+    return notes
+
+
+def _short_notes(result: ScanResult) -> list[str]:
+    """What a person has to know of a short report, which goes where the errors of a program go."""
+    lines = _not_checked(result, Paint(False))
+    if result.nothing_read:
+        lines.append("No code was checked.")
+    return lines
+
+
+def as_short(
+    result: ScanResult, findings: list[Finding], known: int, limit: int, folder: str
+) -> tuple[str, list[str]]:
+    """One line for each problem, the worst first, and what else there is to say."""
+    shown: list[Finding] = []
+    for language, _ in result.languages.most_common():
+        mine = [f for f in findings if f.language == language]
+        mine.sort(key=lambda f: (-SEVERITIES.index(f.severity), f.path, f.line))
+        shown += mine[:limit] if limit else mine
+    lines = []
+    for one in shown:
+        title, _ = RULES[one.rule]
+        where = f"{clean(_joined(folder, one.path))}:{one.line}"
+        text = f'{LEVELS[one.severity][0]}: {title}: {clean(one.source, 100)} ({one.rule})'
+        lines.append(f"{where}: {text}\n")
+    notes = [_problems(findings, known)]
+    if len(shown) < len(findings):
+        notes.append(f"{len(findings) - len(shown):,} more not shown. Use --limit 0 to see all of them.")
+    return "".join(lines), notes + _short_notes(result)
+
+
+def found_as_short(answer: Answer) -> tuple[str, list[str]]:
+    """One line for each place, and what else there is to say."""
+    lines = []
+    for one in answer.found:
+        about = one.about
+        inside = f", in {clean(about.function)}" if about.function else ""
+        end = about.passed_through[-1] if about.passed_through else None
+        goes = f", goes on to {clean(_joined(one.folder, end.path))}:{end.line}" if end else ""
+        where = f"{clean(_joined(one.folder, about.path))}:{about.line}"
+        lines.append(f"{where}: {_what(one)}: {clean(about.source, 100)}{inside}{goes}\n")
+    notes = []
+    for number, wanted in enumerate(answer.looked_for):
+        count = _count(answer.totals[number], "place")
+        notes.append(f"Looked for: {clean(wanted)}: {count}. {answer.notes.get(number, '')}".rstrip())
+    if answer.more:
+        notes.append(f"{answer.more:,} more not shown. Use --limit 0 to see all of them.")
+    for result in answer.results:
+        notes += _short_notes(result)
+    return "".join(lines), notes + [f"NOT CHECKED: {clean(problem)}" for problem in answer.problems]
+
+
+def _what(one: Found) -> str:
+    return KINDS[one.kind] + (FITS[one.match] if one.kind in ("message", "text") else "")
+
+
 def found_as_text(answer: Answer, paint: Paint | None = None) -> str:
     """One part for each thing that was looked for, the best places first, then what could not be checked."""
     paint = paint or Paint(False)
@@ -259,9 +334,8 @@ def _joined(folder: str, path: str) -> str:
 
 def _found(one: Found, paint: Paint) -> list[str]:
     about = one.about
-    title = KINDS[one.kind] + (FITS[one.match] if one.kind in ("message", "text") else "")
     lines = [_bar(paint, "file", clean(_joined(one.folder, about.path)), f"line {about.line}"), ""]
-    lines += [f"  {paint('bold', title)}", "", *_code(about, paint), ""]
+    lines += [f"  {paint('bold', _what(one))}", "", *_code(about, paint), ""]
     if about.text and "{" in about.text:
         lines.append(f"    The text: {clean(about.text)}")
     if about.function:
@@ -335,6 +409,7 @@ def found_as_json(answer: Answer) -> str:
             "partly_read": listed("partly_read"),
             "folders_left_out": listed("skipped_folders"),
             "links_not_followed": listed("links"),
+            "more_rounds": any(result.more_rounds for result in answer.results),
             "problems": [problem for result in answer.results for problem in result.problems] + answer.problems,
         },
         indent=2,
@@ -534,6 +609,10 @@ def as_json(result: ScanResult, findings: list[Finding], known: int, all_message
                 "not_used": result.unused_exclude,
             },
             "links_not_followed": result.links,
+            "changed_since": result.changed_since or None,
+            "files_not_changed": result.unchanged,
+            "more_rounds": result.more_rounds,
+            "not_cached": {"files": result.not_kept, "why": result.why_not_kept},
             "problems": result.problems,
         },
         indent=2,

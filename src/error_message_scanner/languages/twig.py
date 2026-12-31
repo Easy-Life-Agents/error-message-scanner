@@ -13,9 +13,9 @@ import re
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
-from ..model import SCREEN, FileFacts, Function, Handler, Message, PlainText, Report, Suppression
+from ..model import SCREEN, FileFacts, Function, Handler, Message, Report, Suppression
 from ..rules import Rules
-from ..search import LEAST_WORDS_PLAIN, MOST, Search, texts_on_line
+from ..search import MOST, Search, texts_on_line
 from ..words import MISSING_TEMPLATE
 from .base import ACCEPT, PLACEHOLDER, LanguagePack
 from .javascript import JavaScriptPack
@@ -262,7 +262,7 @@ class Template:
                 place = end
         self._read_scripts(scripts, rules)
         self._read_comments()
-        if rules.search is not None and rules.search.texts:
+        if rules.search is not None and (rules.search.texts or rules.search.everything):
             self._look_for(rules.search)
         self.facts.reports.sort(key=lambda report: report.line)
         return self.facts
@@ -441,10 +441,7 @@ class Template:
         shown = REMARK.sub(lambda remark: "\n" * remark.group().count("\n"), self.source)
         for line, code in enumerate(shown.split("\n"), 1):
             for text in texts_on_line(code[:MOST]):
-                hits = search.hits(text, LEAST_WORDS_PLAIN)
-                if hits and self.facts.has_room(len(text)):
-                    self.facts.texts.append(PlainText(line, text, code.strip()[:MOST], "", hits))
-                    break
+                self.facts.note_text(search, line, text, code.strip(), "")
 
     def _read_scripts(self, pack: JavaScriptPack, rules: Rules) -> None:
         """Reads every script in one go, each on its own lines."""

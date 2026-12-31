@@ -11,7 +11,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import __version__, baseline, colors, output
+from .changed import ChangedError
 from .find import MOST_LOOKED_FOR, look, place_of
+from .kept import KeptError
 from .model import SEVERITIES
 from .scan import BY_NAME, MAX_SCAN_SECONDS, ScanResult, scan
 from .search import Search
@@ -68,8 +70,8 @@ def _parser() -> argparse.ArgumentParser:
         help="show what is reported at this place, as a log or an error names it; may be repeated",
     )
     parser.add_argument(
-        "--format", choices=("text", "json"), default="text",
-        help="text is for reading, and json is for another program (text)",
+        "--format", choices=("text", "json", "short"), default="text",
+        help="text is for reading, short is one line for each problem, and json is for another program (text)",
     )
     parser.add_argument(
         "--color", choices=("auto", "always", "never"), default="auto",
@@ -104,6 +106,19 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--allow-partial", action="store_true",
         help="do not give exit code 2 for a file with code this scanner could not understand",
+    )
+    parser.add_argument(
+        "--changed-since", metavar="COMMIT",
+        help="show only the problems in files that changed since this Git commit, branch or tag",
+    )
+    parser.add_argument(
+        "--cache", type=Path, metavar="FOLDER",
+        help="keep what was found in this folder, so that the next scan only takes apart what changed; it holds pieces "
+        "of the code",
+    )
+    parser.add_argument(
+        "--rounds", type=_count, metavar="N",
+        help="how often to go on into other files to follow a message, 0 for not at all (until nothing new is found)",
     )
     parser.add_argument(
         "--time-limit", type=_count, default=MAX_SCAN_SECONDS, metavar="SECONDS",
@@ -232,7 +247,7 @@ def _wanted(parser: _Parser, options: argparse.Namespace) -> tuple[list[str], li
 
 def _find(parser: _Parser, options: argparse.Namespace) -> int:
     """Shows where messages come from. Code 0 also when there is nothing, as that is an answer."""
-    for name in ("baseline", "write_baseline", "all_messages", "fail_on"):
+    for name in ("baseline", "write_baseline", "all_messages", "fail_on", "changed_since"):
         if getattr(options, name):
             parser.error(f"--{name.replace('_', '-')} is for a scan and cannot be used in a search.")
     texts, places = _wanted(parser, options)
@@ -240,14 +255,22 @@ def _find(parser: _Parser, options: argparse.Namespace) -> int:
     def one_folder(folder: Path, search: Search, seconds: float) -> ScanResult:
         return scan(
             folder, options.exclude, languages=options.language, apart=True, seconds=seconds, search=search,
+            rounds=options.rounds, cache=options.cache,
         )
 
-    answer = look(options.path, texts, places, one_folder, options.limit, options.time_limit)
+    try:
+        answer = look(options.path, texts, places, one_folder, options.limit, options.time_limit)
+    except KeptError as error:
+        print(output.clean(str(error), 400), file=sys.stderr)
+        return 2
     unfinished = answer.problems or answer.nothing_read or any(
         result.problems or (result.partly_read and not options.allow_partial) for result in answer.results
     )
+    notes: list[str] = []
     if options.format == "json":
         text = output.found_as_json(answer)
+    elif options.format == "short":
+        text, notes = output.found_as_short(answer)
     else:
         text = output.found_as_text(
             answer, colors.Paint(colors.wanted(options.color), colors.drawn(), colors.width())
@@ -255,7 +278,15 @@ def _find(parser: _Parser, options: argparse.Namespace) -> int:
         if unfinished:
             why = "Not everything could be checked, so this ends with exit code 2. The lines above say why."
             text += "\n" + "\n".join(output.wrapped(why, colors.width(), "")) + "\n"
-    return 2 if not _write(text) or unfinished else 0
+    return 2 if not _write_with(text, notes) or unfinished else 0
+
+
+def _write_with(text: str, notes: list[str]) -> bool:
+    """Writes a report, and then what else there is to say, where a program that reads the report does not get it."""
+    written = _write(text)
+    if notes:
+        print("\n".join(notes), file=sys.stderr)
+    return written
 
 
 def _main(argv: list[str] | None) -> int:
@@ -280,6 +311,12 @@ def _main(argv: list[str] | None) -> int:
         return _find(parser, options)
     options.path = options.path[0]
 
+    if options.format == "short" and options.all_messages:
+        parser.error("--all-messages has no short form. Use it with --format text or json.")
+    if options.write_baseline and (options.changed_since or options.rounds is not None):
+        parser.error("--write-baseline saves all problems, so it cannot be used with --changed-since or --rounds.")
+    if options.changed_since == "":
+        parser.error("--changed-since was given no commit.")
     if options.where:
         print("--where is no longer needed: the report always says who gets a message.", file=sys.stderr)
 
@@ -290,7 +327,8 @@ def _main(argv: list[str] | None) -> int:
         known = baseline.read(options.baseline) if options.baseline else None
         result = scan(
             options.path, options.exclude, all_messages=options.all_messages, languages=options.language, apart=True,
-            seconds=options.time_limit,
+            seconds=options.time_limit, rounds=options.rounds, changed_since=options.changed_since or "",
+            cache=options.cache,
         )
         if options.write_baseline:
             baseline.write(options.write_baseline, result.findings, options.path)
@@ -315,10 +353,16 @@ def _main(argv: list[str] | None) -> int:
     except baseline.BaselineError as error:
         print(error, file=sys.stderr)
         return 2
+    except (ChangedError, KeptError) as error:
+        print(output.clean(str(error), 400), file=sys.stderr)
+        return 2
     new = [f for f in result.findings if known is None or not known.has(f)]
     hidden = len(result.findings) - len(new)
+    notes: list[str] = []
     if options.format == "json":
         text = output.as_json(result, new, hidden, options.all_messages)
+    elif options.format == "short":
+        text, notes = output.as_short(result, new, hidden, options.limit, str(options.path))
     else:
         text = output.as_text(
             result, new, hidden, options.limit, options.all_messages,
@@ -327,7 +371,7 @@ def _main(argv: list[str] | None) -> int:
         if unfinished(result):
             why = "Not everything could be checked, so this ends with exit code 2. The lines above say why."
             text += "\n" + "\n".join(output.wrapped(why, colors.width(), "")) + "\n"
-    if not _write(text) or unfinished(result):
+    if not _write_with(text, notes) or unfinished(result):
         return 2
     if options.fail_on == "never":
         return 0

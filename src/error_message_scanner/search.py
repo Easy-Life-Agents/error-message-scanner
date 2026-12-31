@@ -79,6 +79,8 @@ class Search:
     texts: tuple[str, ...] = ()
     # The place in the list of what is looked for, the file and the line.
     places: tuple[tuple[int, str, int], ...] = ()
+    # True to note every text, so that what is found can be kept for another search.
+    everything: bool = False
 
     def settled(self, paths: Iterable[str]) -> Search:
         """The same with the files that are really there in place of the paths given.

@@ -17,13 +17,15 @@ from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from pathlib import Path
 
+from .changed import files_at, is_changed
 from .files import first_bytes, itself, read_file, shown_name, walk
 from .findings import find
+from .kept import Kept
 from .languages import BY_EXTENSION, PACKS
-from .linked import Known, Links, PassedOn, TooMuchWork
+from .linked import Known, Links, PassedOn, Step, TooMuchWork, Written
 from .model import NOT_JUDGED, Call, Finding, MessageEntry, PlainText
 from .rules import load_rules
-from .search import MOST, PLACE, Hit, Search
+from .search import LEAST_WORDS_PLAIN, MOST, PLACE, Hit, Search
 from .ways import Ways
 from .workers import NOT_REACHED, TOO_SLOW, run
 
@@ -112,6 +114,10 @@ class FileResult:
     calls: list[Call] = field(default_factory=list)
     # How often each name asked about seems to be called, before the file is taken apart.
     named: Counter = field(default_factory=Counter)
+    # True when there was no room for every text, which then are not kept for another search.
+    texts_full: bool = False
+    # Why this could not be kept for the next scan.
+    not_kept: str = ""
 
 
 @dataclass
@@ -142,6 +148,14 @@ class ScanResult:
     # Only for a search: the files with something in them, and all that were read.
     files: list[FileResult] = field(default_factory=list)
     jobs: list[Job] = field(default_factory=list)
+    # The commit that the files are compared with, and how many are as they were then.
+    changed_since: str = ""
+    unchanged: int = 0
+    # True when `rounds` ended the search for messages in other files before it was done.
+    more_rounds: bool = False
+    # How many results could not be kept for the next scan, and why.
+    not_kept: int = 0
+    why_not_kept: str = ""
 
     # How much room the names of what was not checked take, and how many did not fit.
     named: int = 0
@@ -172,7 +186,7 @@ class ScanResult:
     @property
     def nothing_read(self) -> bool:
         """True when there is code here and none of it could be read."""
-        return bool(self.unchecked or self.left_out) and not self.languages
+        return bool(self.unchecked or self.left_out) and not (self.languages or self.unchanged)
 
     @property
     def not_judged(self) -> int:
@@ -235,30 +249,31 @@ def family_of(language: str) -> str:
 
 def _follow(
     files: list[FileResult], read: Callable[[dict[str, Known], list[int]], Iterable[FileResult | None]],
-    above: str = "", until: float | None = None,
-) -> tuple[int, str, bool]:
+    above: str = "", until: float | None = None, rounds: int | None = None,
+) -> tuple[int, str, bool, bool]:
     """Reads the files again whose messages are held in another place, and puts the new results in `files`.
 
     `read` gives the result for each place in the list, or None when it has
     none. Returns how many files that was so for, and why it stopped early if
-    it did, and whether there was no room to say of each message where it goes.
+    it did, whether there was no room to say of each message where it goes,
+    and whether `rounds` ended it before everything was known.
     `above` is the folder they are in, and `until` the moment to stop.
     """
     ways: dict[str, Ways] = defaultdict(Ways)
     for file in files:
         if file.language:
             ways[family_of(file.language)].put(file.path, file.links.steps)
-    ended = _read_until_known(files, read, above, until, ways)
+    missed, why, more = _read_until_known(files, read, above, until, ways, rounds)
     for file in files:
         if file.language:
             ways[family_of(file.language)].fill([*file.findings, *file.messages])
-    return *ended, any(one.full for one in ways.values())
+    return missed, why, any(one.full for one in ways.values()), more
 
 
 def _read_until_known(
     files: list[FileResult], read: Callable[[dict[str, Known], list[int]], Iterable[FileResult | None]],
-    above: str, until: float | None, ways: dict[str, Ways],
-) -> tuple[int, str]:
+    above: str, until: float | None, ways: dict[str, Ways], rounds: int | None,
+) -> tuple[int, str, bool]:
     known: dict[str, Known] = {}
     for file in files:
         if file.language:
@@ -274,7 +289,7 @@ def _read_until_known(
             if not file.language or place in missed:
                 continue
             if until is not None and time.monotonic() >= until:
-                return len(missed), "the time limit of the whole scan was over"
+                return len(missed), "the time limit of the whole scan was over", False
             family = family_of(file.language)
             try:
                 if not known[family].helps(file.path, file.links, changed[family], not turn):
@@ -288,8 +303,10 @@ def _read_until_known(
                 places.append(place)
         if not places:
             break
+        if turn == rounds:
+            return len(missed), "", True
         if turn == MAX_ROUNDS:
-            return len(missed), f"one is handed on through more than {MAX_ROUNDS} functions"
+            return len(missed), f"one is handed on through more than {MAX_ROUNDS} functions", False
         passing: list[tuple[FileResult, set[PassedOn]]] = []
         for place, found in zip(places, read(known, places), strict=False):
             if found is None:
@@ -306,7 +323,7 @@ def _read_until_known(
             family = family_of(found.language)
             changed[family] |= known[family].pass_on(found.path, passed_on)
         turn += 1
-    return len(missed), ""
+    return len(missed), "", False
 
 
 def _scan_once(
@@ -322,9 +339,7 @@ def _scan_once(
     )
     facts = pack.read(source, rules, Path(path).suffix.lower())
     findings, messages = find(path, facts, pack.name)
-    if search is not None:
-        findings, messages = _only_what_is_looked_for(path, findings, messages, search)
-    return FileResult(
+    result = FileResult(
         path=path,
         language=pack.name,
         findings=findings,
@@ -340,7 +355,11 @@ def _scan_once(
         texts=facts.texts,
         around=_around(path, source, facts.around, search),
         wanted=[(place, line) for place, file, line in search.places if file == path] if search is not None else [],
+        texts_full=facts.texts_full,
     )
+    if search is not None and not search.everything:
+        _keep_what_is_looked_for(result, search)
+    return result
 
 
 def _around(
@@ -351,10 +370,8 @@ def _around(
     return {line: (functions.get(line, ""), code[line - 1].strip()[:MOST]) for line in wanted if line <= len(code)}
 
 
-def _only_what_is_looked_for(
-    path: str, findings: list[Finding], messages: list[MessageEntry], search: Search
-) -> tuple[list[Finding], list[MessageEntry]]:
-    lines = search.lines(path)
+def _keep_what_is_looked_for(result: FileResult, search: Search) -> None:
+    lines = search.lines(result.path)
 
     def places(one: Finding | MessageEntry) -> list[int]:
         """What is looked for on the lines of a record, or where its text is written."""
@@ -363,12 +380,15 @@ def _only_what_is_looked_for(
         written = search.lines(one.written_path).get(one.written_line, []) if one.written_line else []
         return list(dict.fromkeys([*found, *written]))
 
-    for one in messages:
+    for one in result.messages:
         one.hits = search.hits(one.text) if one.text else []
         one.hits += [Hit(place, PLACE, 0) for place in places(one)]
-    messages = [one for one in messages if one.hits]
-    about = {name for one in messages for name in one.findings}
-    return [one for one in findings if one.fingerprint in about or places(one)], messages
+    result.messages = [one for one in result.messages if one.hits]
+    about = {name for one in result.messages for name in one.findings}
+    result.findings = [one for one in result.findings if one.fingerprint in about or places(one)]
+    for text in result.texts:
+        text.hits = search.hits(text.text, LEAST_WORDS_PLAIN)
+    result.texts = [text for text in result.texts if text.hits]
 
 
 def _size(result: FileResult) -> int:
@@ -415,15 +435,43 @@ def _here(do: Callable[[Job], FileResult], job: Job) -> FileResult:
         return _lost(job, TOO_SLOW)
 
 
+# What a kept result is made of.
+KINDS = {
+    kind.__name__: kind
+    for kind in (FileResult, Finding, Place, MessageEntry, PlainText, Links, Written, PassedOn, Step)
+}
+
+
+def _scan_or_look_up(job: Job, source: bytes, kept: Kept, search: Search | None) -> FileResult:
+    """What an earlier scan found in this file, or what is found now, which is then kept."""
+    _, shown, frameworks, language, _ = job
+    about = (shown, frameworks, language, search is not None)
+    result = kept.get(about, source, KINDS)
+    if not isinstance(result, FileResult):
+        everything = Search(everything=True) if search is not None else None
+        result = _scan_once(shown, source, frameworks, language, search=everything)
+        if result.texts_full:
+            return _scan_once(shown, source, frameworks, language, search=search)
+        result.not_kept = kept.put(about, source, result)
+    if search is not None:
+        _keep_what_is_looked_for(result, search)
+    return result
+
+
 def _scan_file_apart(
-    job: Job, known: dict[str, Known] | None = None, search: Search | None = None
+    job: Job, known: dict[str, Known] | None = None, search: Search | None = None, kept: Kept | None = None
 ) -> FileResult:
     """Scans one file. The time limit is kept by whoever calls this."""
     full, shown, frameworks, language, keep_messages = job
     begun = time.process_time()
     try:
         # A link put in its place since the folder was listed is not followed.
-        result = _scan_once(shown, read_file(full, MAX_BYTES, links=False), frameworks, language, known, search)
+        source = read_file(full, MAX_BYTES, links=False)
+        # What other files tell is not a part of what is kept, and neither is what stands on a line.
+        if kept is not None and known is None and not (search is not None and search.lines(shown)):
+            result = _scan_or_look_up(job, source, kept, search)
+        else:
+            result = _scan_once(shown, source, frameworks, language, known, search)
         if not keep_messages:
             result.messages = []
         result.size = _size(result)
@@ -553,7 +601,7 @@ def _is_java_package(root: Path, folder: Path, name: str) -> bool:
 def scan(
     root: Path, exclude: list[str] | None = None, jobs: int | None = None, all_messages: bool = False,
     languages: list[str] | None = None, apart: bool = False, seconds: float | None = None,
-    search: Search | None = None,
+    search: Search | None = None, rounds: int | None = None, changed_since: str = "", cache: Path | None = None,
 ) -> ScanResult:
     """Scans a folder or one file. The code scanned is read and never run.
 
@@ -565,12 +613,19 @@ def scan(
     `seconds` is the time the whole scan may take, 0 for as long as it needs.
     The files not reached by then are named in `problems`.
     `search` keeps only what somebody looks for.
+    `rounds` is how often the files may be read again to follow a message into
+    others, and None goes on until nothing new is found.
+    `changed_since` names a Git commit. Every file is read, as a message can go
+    through any of them, and only those that changed are in the result.
+    `cache` is a folder to keep what was found in, for the next scan.
     """
-    result = ScanResult()
+    result = ScanResult(changed_since=changed_since)
+    earlier = Kept.open(cache) if cache is not None else None
     # Every path opened is a real one, so that a link found in it later was put there during the scan.
     top = itself(root)
     seconds = MAX_SCAN_SECONDS if seconds is None else seconds
     until = time.monotonic() + seconds if seconds else None
+    before = files_at(top.parent if root.is_file() else top, changed_since) if changed_since else {}
     work: list[Job] = []
     exclude = [pattern for pattern in exclude or [] if pattern]
     used: set[str] = set()
@@ -686,7 +741,7 @@ def scan(
         search = search.settled(job[1] for job in work)
 
     def read(given: list[Job], known: dict[str, Known] | None = None) -> Iterator[FileResult]:
-        return _each(partial(_scan_file_apart, known=known, search=search), given, workers, apart, until)
+        return _each(partial(_scan_file_apart, known=known, search=search, kept=earlier), given, workers, apart, until)
 
     files: list[FileResult] = []
     found = linked = not_linked = 0
@@ -717,7 +772,9 @@ def scan(
             yield file
 
     folder = top.parent if root.is_file() else top
-    missed, stopped, no_room = _follow(files, read_again, folder.as_posix().strip("/"), until)
+    missed, stopped, no_room, result.more_rounds = _follow(
+        files, read_again, folder.as_posix().strip("/"), until, rounds
+    )
     not_linked += missed
     if not_linked:
         which = f"{not_linked:,} files: not every message in them"
@@ -733,6 +790,12 @@ def scan(
         if file.problem:
             result.name(result.problems, file.problem)
             continue
+        if file.not_kept:
+            result.not_kept += 1
+            result.why_not_kept = file.not_kept
+        if changed_since and not is_changed(read_as[file.path][0], before.get(file.path), MAX_BYTES):
+            result.unchanged += 1
+            continue
         result.languages[file.language] += 1
         result.findings += file.findings
         result.places += file.places
@@ -747,4 +810,6 @@ def scan(
             result.name(result.partly_read, file.path)
     if result.not_named:
         result.problems.append(f"{result.not_named:,} more paths are not named here, the list was already too long")
+    if earlier is not None:
+        earlier.clear_old()
     return result

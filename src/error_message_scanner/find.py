@@ -198,6 +198,7 @@ def _in_file(folder: str, file: FileResult, texts: int) -> Iterator[Found]:
         for hit in text.hits:
             if not is_covered(hit.looked_for, text.line):
                 about = _entry(file, text.line, text.function, text.source, text.text)
+                covered[hit.looked_for].append((text.line, text.line))
                 yield Found(TEXT, hit.match, hit.looked_for, folder, hit.score, about)
     told = {name for entry in file.messages for name in entry.findings}
     for number, line in file.wanted:

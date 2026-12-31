@@ -20,12 +20,10 @@ from ..model import (
     Function,
     Handler,
     Message,
-    PlainText,
     Report,
     Suppression,
 )
 from ..rules import CallRule, Rules
-from ..search import LEAST_WORDS_PLAIN, MOST
 from .follow import TWO_PLACES, Follower, Held, Names, class_name, text_of
 
 ACCEPT = re.compile(r"error-scan:\s*ok\b[\s:-]*+(?!<your reason>)(.*)", re.IGNORECASE)
@@ -320,7 +318,7 @@ class LanguagePack:
         if node.type in self.function_types:
             first, last = line_of(node), node.end_point[0] + 1
             facts.around.update({line: name for line in search.lines(state.rules.path) if first <= line <= last})
-        if not search.texts:
+        if not (search.texts or search.everything):
             return
         around = state.above.node if state.above is not None else None
         joined = self._joins(node)
@@ -333,9 +331,8 @@ class LanguagePack:
             return
         message = Message()
         self.fill_message(node, message, state.rules)
-        hits = search.hits(message.text, LEAST_WORDS_PLAIN) if message.literal.strip() else []
-        if hits and facts.has_room(node.end_byte - node.start_byte):
-            facts.texts.append(PlainText(line_of(node), message.text[:MOST], text_of(node)[:MOST], name, hits))
+        if message.literal.strip():
+            facts.note_text(search, line_of(node), message.text, text_of(node), name)
 
     @staticmethod
     def _joins(node: Node) -> bool:

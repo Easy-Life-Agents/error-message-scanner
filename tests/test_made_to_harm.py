@@ -90,8 +90,8 @@ def test_the_time_limit_also_ends_the_search_between_files(tmp_path, monkeypatch
     put(tmp_path, TWO)
     real = scan_module._follow
 
-    def late(files, read, above="", until=None):
-        return real(files, read, above, time.monotonic() - 1 if until else None)
+    def late(files, read, above="", until=None, rounds=None):
+        return real(files, read, above, time.monotonic() - 1 if until else None, rounds)
 
     monkeypatch.setattr(scan_module, "_follow", late)
     [problem] = scan(tmp_path).problems
@@ -111,8 +111,8 @@ def test_the_time_of_a_file_counts_for_all_its_turns(tmp_path, monkeypatch):
     put(tmp_path, TWO)
     real = scan_module._scan_file_apart
 
-    def slow(job, known=None, search=None):
-        result = real(job, known, search)
+    def slow(job, known=None, **more):
+        result = real(job, known, **more)
         result.seconds = scan_module.MAX_SECONDS + 1
         return result
 

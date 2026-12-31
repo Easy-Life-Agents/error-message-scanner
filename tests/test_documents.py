@@ -1,11 +1,13 @@
 """The lists people read say what the program really does."""
 
 import json
+import os
 import re
 from pathlib import Path
 
 import pytest
 
+from error_message_scanner.cli import main
 from error_message_scanner.languages import PACKS
 from error_message_scanner.scan import UNCHECKED, scan_source
 
@@ -58,3 +60,37 @@ def test_each_rule_of_the_scanner_stands_in_the_standard():
     rules = set(table("README.md", "## Use"))
     named = set(re.findall(r"[a-z]+(?:-[a-z]+)+", " ".join(table("STANDARD.md", "### Rules of the scanner"))))
     assert named and rules == named
+
+
+def test_the_search_in_the_readme_is_what_the_program_shows(tmp_path, capsys, monkeypatch):
+    shop = tmp_path / "shop"
+    shop.mkdir()
+    (shop / "errors.py").write_text("def fail(text):\n    raise RuntimeError(text)\n")
+    (shop / "pay.py").write_text(
+        'from errors import fail\n\n\ndef pay(order):\n    fail(f"Order {order} was not paid")\n'
+    )
+    (shop / "cart.py").write_text("from pay import pay\n\n\ndef checkout():\n    pay(12)\n")
+    monkeypatch.chdir(tmp_path)
+    main(["shop", "--find", "RuntimeError: Order 12 was not paid"])
+    shown = capsys.readouterr().out
+    text = (ROOT / "README.md").read_text(encoding="utf-8").split("was not paid\"\n\n")[1].split("\nGive the whole")[0]
+    assert "\n".join(line.removeprefix("    ") for line in text.splitlines()) in shown.replace(os.sep, "/")
+
+
+def test_every_key_of_the_json_stands_in_the_readme(tmp_path, capsys):
+    (tmp_path / "a.py").write_text("raise OSError('Failed')\n")
+    text = (ROOT / "README.md").read_text(encoding="utf-8").split("## The JSON report")[1]
+    named = set(re.findall(r"`(\w+)`", " ".join(row.split("|")[1] for row in re.findall(r"^\|.*$", text, re.MULTILINE))))
+    for arguments in (["--all-messages"], ["--find", "Failed"]):
+        main([str(tmp_path), "--format", "json", *arguments])
+        shown = json.loads(capsys.readouterr().out)
+        keys = set(shown) | {key for name in ("findings", "messages", "found") for one in shown.get(name, []) for key in one}
+        assert keys - named - {"language", "folder"} == set()
+
+
+def test_every_option_stands_in_the_readme(capsys):
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    options = set(re.findall(r"--[a-z-]+", capsys.readouterr().out)) - {"--help", "--version"}
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert [option for option in sorted(options) if option not in text] == []

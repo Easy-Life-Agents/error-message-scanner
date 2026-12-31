@@ -16,6 +16,7 @@ open for discussion.
 - [Languages](#languages)
 - [Install](#install): pip, Composer or a zip
 - [Use](#use): the report, the rules and the options
+- [Find where a message comes from](#find-where-a-message-comes-from)
 - [In a build](#in-a-build)
 - [Scanning code you do not trust](#scanning-code-you-do-not-trust)
 - [List every error message](#list-every-error-message)
@@ -153,7 +154,8 @@ A message is often not in the call that reports it. The scanner follows the name
   is made, also when one such function hands the text to the next
 - the second argument of an error, as in `new HttpException(500, 'Save failed')`
 
-The report then says where the text is written. It goes on until nothing new is found.
+The report then says where the text is written, and "How it gets there" lists each file and line on the way to where it
+is reported. It goes on until nothing new is found. `--rounds 1` stops after one more look, for a quick answer.
 
 A name from another file is only followed when the code says which file it comes from, by an import, a namespace or a
 package.
@@ -168,6 +170,13 @@ Useful options:
 - `--language PHP` checks one language. It may be repeated.
 - `--exclude '*/tests'` leaves out every folder named `tests` when a folder is scanned. It may be repeated. The report
   says how much was left out, and names a pattern that matched nothing.
+- `--cache .scanner-cache` keeps what was found in each file in that folder. The next scan only takes the files apart that
+  changed, and gives the same report. For 11,000 files of Drupal that took 8 seconds where a scan without it took 35. The
+  folder holds pieces of your code, so keep it as private as the code. What was not used for 30 days is thrown away.
+- `--changed-since main` reports only what is in files that changed since that Git commit, branch or tag. The other files
+  are still read, as a message can go through them, so add `--cache` to make it fast.
+- `--format short` gives one line for each problem, `file:line: how bad: what: code`, which many editors can open. What
+  else there is to say goes to the error output.
 - `--format json` gives output for another program.
 - `--color never` leaves the color out. In a terminal the code looks as it does in the dark theme of VS Code. A file, a
   pipe, the log of a build (`CI` is set) and an older Windows console get plain text, and so does everything when
@@ -201,11 +210,49 @@ Record what is there today, then see only what is new:
 
 | Code | Meaning |
 |---|---|
-| 0 | Nothing at or above `--fail-on`. |
+| 0 | Nothing at or above `--fail-on`, or a search that read everything. |
 | 1 | There are findings. |
 | 2 | The scan is not complete: a file could not be read, or none of the code is in a language it reads or was asked for. |
 
 `--allow-partial` accepts files whose syntax was only understood in part.
+
+## Find where a message comes from
+
+You have a line from a log, or a message that somebody saw on a screen. Give it to `--find`:
+
+    error-message-scanner path/to/code --find "RuntimeError: Order 12 was not paid"
+
+    ━━ Looked for: RuntimeError: Order 12 was not paid ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1 place ━━
+
+    ── shop/pay.py ───────────────────────────────────────────────────────────────────────── line 5 ──
+
+      An error message that fits
+
+          5 │ fail(f"Order {order} was not paid")
+
+        The text: Order {order} was not paid
+        It is in the function pay.
+        Who gets it: another part of the program, which can show it or log it.
+
+        How it gets there:
+          • shop/pay.py, line 5: fail(f"Order {order} was not paid")
+          • shop/errors.py, line 2: raise RuntimeError(text)
+
+        The function may be called from:
+          • shop/cart.py, line 5, in checkout
+
+Give the whole line or any part of it. The values in it, such as `12` here, can be anything. After that comes what is
+wrong with the message and how to fix it, as in the report of a scan.
+
+- `--find-at src/Order.php:42` shows what is reported at a place that a log names. The path can be that of another
+  computer, such as `/var/www/html/src/Order.php:42`: the file with the same end is used.
+- Both can be repeated. `--find -` reads the lines from another program: `tail -n 20 app.log | error-message-scanner src
+  --find -`.
+- Several folders can be given, such as `src vendor/acme`, to look in the code of others as well.
+- Texts that are not reported as an error are found too and come after the error messages. So does a text in a test.
+- The callers are matched by the name of the function, so some can belong to another function of that name.
+
+The exit code is 0 when everything was read, also when nothing was found, and 2 when it was not.
 
 ## In a build
 
@@ -220,8 +267,13 @@ In GitHub Actions:
 - run: error-message-scanner . --baseline errors.json
 ```
 
-Add `@` and a version to the address, such as `.git@0.4.0`, to stay on one version. In a PHP project the Composer
+Add `@` and a version to the address, such as `.git@0.5.0`, to stay on one version. In a PHP project the Composer
 package does the same with `vendor/bin/error-message-scanner . --baseline errors.json`.
+
+To check only the work of a branch, compare it with the commit it began at. The build then needs the older commits as
+well, which `fetch-depth: 0` gets in GitHub Actions:
+
+    error-message-scanner . --changed-since "$(git merge-base origin/main HEAD)"
 
 A scan that could not read everything ends with code 2, so a build never passes because a file was left out.
 
@@ -239,6 +291,9 @@ The code is only read, but it can be written to slow a scan down or to fool whoe
   says when one of these was reached.
 - What one file and one whole scan can add to a report is limited, and the report says when that happens.
 - A baseline is not written through a link in the folder scanned, or in the Git repository that folder is part of.
+- `--changed-since` starts Git only to list what a commit holds, in a way that runs no program named in the settings of
+  the scanned repository and fetches nothing.
+- A `--cache` folder that somebody else could write in is not used, as it decides what the report says.
 - Both reports show pieces of the source as they are, which can include a password written in the code. Keep a report as
   private as the code, and so the log of a build that prints one.
 - Those pieces can hold HTML. Escape every value of the JSON before you show it on a page.
@@ -298,6 +353,9 @@ something failed, `trigger_error`, and the messages of validation constraints.
 | `not_checked` | The number of files in each language that is not read. |
 | `partly_read`, `problems` | Files that were read in part or not at all, and why. |
 | `folders_left_out`, `links_not_followed` | What was passed over. |
+| `changed_since`, `files_not_changed` | The commit given with `--changed-since` or `null`, and how many files were left out because they did not change. |
+| `more_rounds` | `true` when `--rounds` stopped the search for messages in other files before its end. |
+| `not_cached` | How many `files` could not be kept with `--cache`, and `why`. |
 | `excluded` | What `--exclude` did: the `folders` and `files` it left out, how many of them are `not_named` because there were too many, and what was given and `not_used`, because it matched nothing. |
 
 A finding:
@@ -312,6 +370,8 @@ A finding:
 | `score`, `missing` | How many of the four parts the message has, and which it lacks. |
 | `goes_to` | Who gets the message: `screen`, `log`, `console` or `caller`. |
 | `written_path`, `written_line` | Where the text is written, when that is not on this line. |
+| `passed_through` | The places from where the text is written to where it is reported, in order, when functions hand it on: `path`, `line`, `function`, `source`. |
+| `other_ends` | How many other places report the same text. |
 | `fingerprint` | A name for the finding that stays the same when lines move. |
 
 An entry in `messages` has the same keys where they apply, and also:
@@ -322,6 +382,28 @@ An entry in `messages` has the same keys where they apply, and also:
 | `status`, `reason` | `good`, `problem` or `not-judged`, and why it was not judged. |
 | `call`, `level` | The call that reports it, and the level of the log. |
 | `findings` | The fingerprints of the findings about this message. |
+
+### The JSON of a search
+
+With `--find` or `--find-at` the object has these keys. The others that it has are those of a scan, and each path in
+`partly_read`, `folders_left_out` and `links_not_followed` comes with its `folder`.
+
+| Key | Holds |
+|---|---|
+| `looked_for` | What was looked for, the texts first: `what`, the number of `places`, and a `note` that says why there is none. |
+| `found` | The places, the best first for each thing looked for. |
+| `found_more` | How many more there are than `--limit` lets through. The limit is for each thing looked for. |
+| `findings` | The findings about them, each with its `folder`. |
+
+An item of `found` has the keys of an entry in `messages`, and also:
+
+| Key | Holds |
+|---|---|
+| `kind` | `message` for an error message, `text` for another text, `problem` for an error that is handled there, and `place` for a line that reports none. |
+| `match` | `exact` for the same text, `part` for one that fits, `place` for a line that was asked for. |
+| `looked_for` | Which of the things looked for this is, counted from 0. |
+| `folder` | The folder given, which `path` starts from. |
+| `called_from`, `called_from_more` | Where its function may be called: `folder`, `path`, `line`, `function`, and how many more there are. |
 
 ## Development
 

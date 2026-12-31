@@ -7,12 +7,13 @@ from functools import cached_property
 from typing import TYPE_CHECKING
 
 from .linked import Key, Links, Step
+from .search import LEAST_WORDS_PLAIN, MOST, WORD
 
 if TYPE_CHECKING:
     from tree_sitter import Node
 
     from .languages.follow import Held, Names
-    from .search import Hit
+    from .search import Hit, Search
 
 LOG = "log"
 SCREEN = "screen"
@@ -251,6 +252,22 @@ class FileFacts:
     calls: list[Call] = field(default_factory=list)
     # The innermost function around each line looked for.
     around: dict[int, str] = field(default_factory=dict)
+    # How long all those texts are, and whether there was room for them.
+    texts_size: int = 0
+    texts_full: bool = False
+
+    def note_text(self, search: Search, line: int, text: str, source: str, function: str) -> None:
+        """Notes a text that is no error message when somebody looks for it."""
+        text, source = text[:MOST], source[:MOST]
+        if search.everything:
+            self.texts_size += len(text) + len(source) + RECORD_SIZE // 10
+            self.texts_full |= self.texts_size > MAX_KEPT
+            if not self.texts_full and WORD.search(text):
+                self.texts.append(PlainText(line, text, source, function, []))
+            return
+        hits = search.hits(text, LEAST_WORDS_PLAIN)
+        if hits and self.has_room(len(source)):
+            self.texts.append(PlainText(line, text, source, function, hits))
 
     def has_room(self, size: int) -> bool:
         """Counts one more record. Nested code repeats the text inside it, so a small file can ask for gigabytes."""
