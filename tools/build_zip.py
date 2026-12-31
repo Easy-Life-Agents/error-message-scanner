@@ -28,7 +28,7 @@ LOCK = Path(__file__).with_name("packages.json")
 CACHE = ROOT / "build" / "packages"
 NAME = "error-message-scanner"
 MARK = f"{NAME}-packages.txt"
-SHIPPED = ("LICENSE", "README.md", "src")
+SHIPPED = ("CONTRIBUTING.md", "LICENSE", "README.md", "STANDARD.md", "src")
 PYTHONS = ("311", "312", "313", "314")
 SYSTEMS = {
     "linux-x86_64-glibc": r"manylinux\w*_x86_64",

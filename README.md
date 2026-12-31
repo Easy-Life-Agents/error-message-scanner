@@ -8,6 +8,18 @@ shows where the first kind is, and where an error is caught and never reported a
 
 It only reads the code. It never runs it, changes it or sends it anywhere.
 
+What a good message has to hold, and why, is in [Error messages that can be acted on](STANDARD.md), a draft that is
+open for discussion.
+
+- [Languages](#languages)
+- [Install](#install): pip, Composer or a zip
+- [Use](#use): the report, the rules and the options
+- [In a build](#in-a-build)
+- [Scanning code you do not trust](#scanning-code-you-do-not-trust)
+- [List every error message](#list-every-error-message)
+- [The JSON report](#the-json-report)
+- [Taking part](CONTRIBUTING.md)
+
 ## Languages
 
 | Language | Also knows |
@@ -40,6 +52,23 @@ it fails is left alone, because that command has said what went wrong. Zsh is no
 
 A few correct lines are newer than the parsers, such as `export type * from './a'` in TypeScript. A file with one is
 still read and is named as read only in part. `--allow-partial` accepts it.
+
+### Next
+
+The list stays open, and languages are added one at a time. These come next, in this order:
+
+| Language | Why it is not simply like the others |
+|---|---|
+| C# | Exceptions as in Java, `ILogger` and ASP.NET |
+| C++ | Exceptions, and results that are left unread |
+| C | No exceptions: `perror`, `errno`, and results that are left unread |
+| Objective-C | `NSError` and `@catch` |
+| Go | An error is a value, which can be left unread with `_` |
+| Kotlin | Exceptions as in Java, and `runCatching` |
+
+After those come Vue, Ruby, Rust, Swift and PowerShell. A language you need sooner is worth an
+[issue](https://github.com/Easy-Life-Agents/error-message-scanner/issues), and
+[CONTRIBUTING.md](CONTRIBUTING.md#add-a-language) says how to add one.
 
 ## Install
 
@@ -153,6 +182,24 @@ Record what is there today, then see only what is new:
 
 `--allow-partial` accepts files whose syntax was only understood in part.
 
+## In a build
+
+Record the findings of today once and keep that file in the repository. The build then only fails for new ones:
+
+    error-message-scanner . --write-baseline errors.json
+
+In GitHub Actions:
+
+```yaml
+- run: pip install git+https://github.com/Easy-Life-Agents/error-message-scanner.git
+- run: error-message-scanner . --baseline errors.json
+```
+
+Add `@` and a version to the address, such as `.git@0.4.0`, to stay on one version. In a PHP project the Composer
+package does the same with `vendor/bin/error-message-scanner . --baseline errors.json`.
+
+A scan that could not read everything ends with code 2, so a build never passes because a file was left out.
+
 ## Scanning code you do not trust
 
 The code is only read, but it can be written to slow a scan down or to fool whoever reads the report.
@@ -198,6 +245,48 @@ something failed, `trigger_error`, and the messages of validation constraints.
 - text that cannot be followed to where it is written: the place is listed as `not-judged`, without the text
 - a call to a function that passes its text on, when the text of that call is not known
 - code in a language that is not supported yet, which is named at the end
+
+## The JSON report
+
+`--format json` writes one object:
+
+| Key | Holds |
+|---|---|
+| `format_version` | 1. It is raised when a key changes its name or meaning. New keys can be added without that. |
+| `findings` | The findings, see below. |
+| `in_baseline` | How many findings the baseline holds back. |
+| `reported_at` | Every place that reports an error: `path`, `line`, `call`, `goes_to`, `language`. |
+| `messages` | Every error message, with `--all-messages` only. |
+| `languages` | The totals of each language. |
+| `languages_not_supported` | Languages found and not read, with the number of files and a few examples. |
+| `languages_left_out` | Languages that `--language` left out. |
+| `files_checked`, `platforms` | The number of files read in each language, and the platforms found, such as Drupal. |
+| `catches`, `messages_not_judged` | How many places catch an error, and how many messages could not be judged. |
+| `not_checked` | The number of files in each language that is not read. |
+| `partly_read`, `problems` | Files that were read in part or not at all, and why. |
+| `folders_left_out`, `links_not_followed` | What was passed over. |
+
+A finding:
+
+| Key | Holds |
+|---|---|
+| `rule`, `severity` | The rule, and `high`, `medium` or `low`. |
+| `path`, `line`, `function`, `source` | Where it is, and the code itself. |
+| `problem`, `suggestion` | What is wrong, and what to do. |
+| `suggested_message` | A better message as a whole, or empty. |
+| `score`, `missing` | How many of the four parts the message has, and which it lacks. |
+| `goes_to` | Who gets the message: `screen`, `log`, `console` or `caller`. |
+| `written_path`, `written_line` | Where the text is written, when that is not on this line. |
+| `fingerprint` | A name for the finding that stays the same when lines move. |
+
+An entry in `messages` has the same keys where they apply, and also:
+
+| Key | Holds |
+|---|---|
+| `text` | The words of the message. |
+| `status`, `reason` | `good`, `problem` or `not-judged`, and why it was not judged. |
+| `call`, `level` | The call that reports it, and the level of the log. |
+| `findings` | The fingerprints of the findings about this message. |
 
 ## Development
 
