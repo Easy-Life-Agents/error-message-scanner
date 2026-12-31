@@ -103,10 +103,20 @@ class Search:
 
     def hits(self, text: str, least_words: int = LEAST_WORDS) -> list[Hit]:
         whole = plain(text)
-        words = WORD.findall(whole)
+        if not whole:
+            return []
+        words = frozenset(WORD.findall(whole))
+        parts: list[str] | None = None
         found = []
         for place, wanted in enumerate(_all_plain(self.texts)):
-            fits = _compare(wanted, text, whole, words, least_words)
+            if wanted not in whole:
+                # Only then are the parts between the values needed, once for all that is looked for.
+                if _vocabulary(wanted).isdisjoint(words):
+                    continue
+                parts = pieces(text) if parts is None else parts
+                if parts and parts[0] not in wanted:
+                    continue
+            fits = _compare(wanted, whole, parts or [], least_words)
             if fits is not None:
                 found.append(Hit(place, *fits))
         return found
@@ -117,17 +127,17 @@ def _all_plain(texts: tuple[str, ...]) -> list[str]:
     return [plain(text) for text in texts]
 
 
-def _compare(wanted: str, text: str, whole: str, words: list[str], least_words: int) -> tuple[str, int] | None:
-    """How well a text of the code fits the one somebody has seen. `whole` is the text of the code made plain."""
-    if not wanted or not whole:
+def _compare(wanted: str, whole: str, parts: list[str], least_words: int) -> tuple[str, int] | None:
+    """How well a text of the code fits the one somebody has seen.
+
+    `whole` is the text of the code made plain, and `parts` what stands between its values.
+    """
+    if not wanted:
         return None
     if whole.rstrip(" .!") == wanted.rstrip(" .!"):
         return EXACT, len(whole)
     if len(wanted) >= LEAST_PART and WORD.search(wanted) and wanted in whole:
         return PART, len(wanted)
-    if _vocabulary(wanted).isdisjoint(words):
-        return None
-    parts = pieces(text)
     place, same, used = 0, 0, []
     for part in parts:
         at = wanted.find(part, place)

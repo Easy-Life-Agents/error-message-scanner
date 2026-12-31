@@ -222,9 +222,9 @@ You have a line from a log, or a message that somebody saw on a screen. Give it 
 
     error-message-scanner path/to/code --find "RuntimeError: Order 12 was not paid"
 
-    ━━ Looked for: RuntimeError: Order 12 was not paid ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1 place ━━
+    ━━ Looked for: RuntimeError: Order 12 was not paid ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1 place ━━
 
-    ── shop/pay.py ───────────────────────────────────────────────────────────────────────── line 5 ──
+    ── shop/pay.py ─────────────────────────────────────────────────────────────────────────── line 5 ──
 
       An error message that fits
 

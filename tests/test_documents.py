@@ -80,11 +80,13 @@ def test_the_search_in_the_readme_is_what_the_program_shows(tmp_path, capsys, mo
 def test_every_key_of_the_json_stands_in_the_readme(tmp_path, capsys):
     (tmp_path / "a.py").write_text("raise OSError('Failed')\n")
     text = (ROOT / "README.md").read_text(encoding="utf-8").split("## The JSON report")[1]
-    named = set(re.findall(r"`(\w+)`", " ".join(row.split("|")[1] for row in re.findall(r"^\|.*$", text, re.MULTILINE))))
+    rows = re.findall(r"^\|.*$", text, re.MULTILINE)
+    named = set(re.findall(r"`(\w+)`", " ".join(row.split("|")[1] for row in rows)))
     for arguments in (["--all-messages"], ["--find", "Failed"]):
         main([str(tmp_path), "--format", "json", *arguments])
         shown = json.loads(capsys.readouterr().out)
-        keys = set(shown) | {key for name in ("findings", "messages", "found") for one in shown.get(name, []) for key in one}
+        records = [one for name in ("findings", "messages", "found") for one in shown.get(name, [])]
+        keys = set(shown).union(*records)
         assert keys - named - {"language", "folder"} == set()
 
 
