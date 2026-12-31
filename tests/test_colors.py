@@ -35,7 +35,7 @@ HOSTILE = {
 
 @pytest.fixture(autouse=True)
 def terminal(monkeypatch):
-    for name in ("NO_COLOR", "COLORTERM", "WT_SESSION"):
+    for name in ("NO_COLOR", "COLORTERM", "WT_SESSION", "CI"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
 
@@ -99,6 +99,8 @@ class Screen:
     (True, {"NO_COLOR": "1"}, "auto", False),
     (True, {"NO_COLOR": ""}, "auto", True),
     (True, {"TERM": "dumb"}, "auto", False),
+    (True, {"CI": "true"}, "auto", False),
+    (True, {"CI": "true"}, "always", True),
     (True, {}, "never", False),
     (False, {"NO_COLOR": "1"}, "always", True),
 ])
@@ -140,6 +142,17 @@ def test_json_and_a_baseline_have_no_color(tmp_path, capsys):
     ("Twig", "{% if a %}{# why #}", ["control", "comment"]),
     ("Svelte", "{:catch e}", ["control"]),
     ("Python", "raise ValueError('cut...", ["control", "type", "text"]),
+    ("Python", "re.match(p) or session.delete(x)",
+     ["variable", "function", "variable", "keyword", "variable", "function", "variable"]),
+    ("PHP", "return NULL; Throw New Oops(FALSE)", ["control", "keyword", "control", "keyword", "type", "keyword"]),
+    ("PHP", "self::new()", ["keyword", "function"]),
+    ("JavaScript", "p.catch(...null)", ["variable", "function", "keyword"]),
+    ("JavaScript", "f(/['\"]\\/[/]/g, 'b'); return", ["function", "regex", "text", "control"]),
+    ("JavaScript", "a / b / c", ["variable", "variable", "variable"]),
+    ("JavaScript", "<p>Don't</p>; return", ["variable", "type", "variable", "variable", "control"]),
+    ("Java", "long a = 1; char b;", ["keyword", "variable", "number", "keyword", "variable"]),
+    ("TypeScript", "a: any", ["variable", "keyword"]),
+    ("PHP", "any(long)", ["function", "variable"]),
 ])
 def test_the_parts_of_the_code_have_their_own_colors(language, code, styles):
     paint = Paint(True)
@@ -158,3 +171,50 @@ def test_coloring_is_quick(piece):
         for _ in range(20):
             assert CODES.sub("", "\n".join(Paint(True).code(language, lines))) == "\n".join(lines)
     assert time.process_time() - start < 5
+
+
+def test_a_line_that_was_cut_does_not_color_the_next_one():
+    paint = Paint(True)
+    cut = ("f(`" + "z" * 200)[:157] + "..."
+    assert paint.code("JavaScript", [cut, "return"])[1] == paint("control", "return")
+    assert paint.code("JavaScript", ["f(`a", "return"])[1] == paint("text", "return")
+
+
+@pytest.mark.parametrize("setting, value, red, purple, green, orange", [
+    (None, None, "38;5;203", "38;5;176", "38;5;65", "38;5;173"),
+    ("COLORTERM", "truecolor", "38;2;241;76;76", "38;2;197;134;192", "38;2;106;153;85", "38;2;206;145;120"),
+    ("WT_SESSION", "x", "38;2;241;76;76", "38;2;197;134;192", "38;2;106;153;85", "38;2;206;145;120"),
+])
+def test_the_whole_report_has_its_colors(tmp_path, capsys, monkeypatch, setting, value, red, purple, green, orange):
+    if setting:
+        monkeypatch.setenv(setting, value)
+    write(tmp_path, {"a.py": FILES["a.py"]})
+    text = report(tmp_path, capsys, "--all-messages", "--color", "always")[1]
+    assert f"\x1b[1ma.py, line 4\x1b[0m   \x1b[1;{red}mSERIOUS\x1b[0m   Hidden error " in text
+    assert f" \x1b[{purple}mexcept\x1b[0m " in text and f"     \x1b[{purple}mpass\x1b[0m\n" in text
+    assert f"here: \x1b[{green}m# error-scan: ok <your reason>\x1b[0m\n" in text
+    assert f'The message is \x1b[{orange}m"Failed"\x1b[0m.' in text
+
+
+def test_how_bad_and_how_good_have_their_own_colors(tmp_path, capsys):
+    good = "logger.error('Could not save invoice %s: %s. Check the disk, then try again.', number, error)\n"
+    write(tmp_path, {**FILES, "good.py": f"import logging\nlogger = logging.getLogger()\n{good}"})
+    text = report(tmp_path, capsys, "--all-messages", "--color", "always")[1]
+    codes = Paint(True).codes
+    assert len({codes[f"bold {severity}"] for severity in ("high", "medium", "low")}) == 3
+    for word, style in (
+        ("SERIOUS", "bold high"), ("IMPORTANT", "bold medium"), ("good", "good"), ("with a problem", "medium"),
+        ("could not be judged", "quiet"),
+    ):
+        assert set(re.findall(rf"\x1b\[([\d;]+)m{word}\x1b", text)) == {codes[style]}
+
+
+@pytest.mark.parametrize("settings, expected", [({}, False), ({"WT_SESSION": "x"}, True)])
+def test_an_old_windows_console_gets_no_codes(monkeypatch, settings, expected):
+    class Windows:
+        name = "nt"
+        environ = settings
+
+    monkeypatch.setattr(colors, "os", Windows)
+    monkeypatch.setattr(sys, "stdout", Screen(sys.stdout, True))
+    assert colors.wanted("auto") is expected

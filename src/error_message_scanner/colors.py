@@ -11,11 +11,12 @@ import sys
 
 from .model import SEVERITIES
 
-# The color itself, and the nearest of the 256 colors for a terminal that has no others.
+# The color itself, and a near one of the 256 colors for a terminal that has no others.
 STYLES = {
     "control": ((197, 134, 192), 176),
     "keyword": ((86, 156, 214), 74),
     "text": ((206, 145, 120), 173),
+    "regex": ((209, 105, 105), 167),
     "comment": ((106, 153, 85), 65),
     "number": ((181, 206, 168), 151),
     "function": ((220, 220, 170), 187),
@@ -29,19 +30,48 @@ STYLES = {
 }
 BOLD = "1"
 
-CONTROL = (
-    "if else elif elseif for foreach while do switch case default match break continue return try catch except finally "
-    "raise throw yield await with as import from export then fi done esac in goto assert endif endforeach pass"
+# The words of each language, those that steer the program first.
+CURLY_CONTROL = "if else for while do switch case default break continue return try catch finally throw"
+SCRIPT = (
+    f"{CURLY_CONTROL} yield await with as import export from",
+    "function new null true false undefined const let var static extends class typeof instanceof this super in of void "
+    "delete async get set debugger",
 )
-OTHER = (
-    "def class function fn new lambda and or not is None True False null true false undefined const let var static "
-    "public private protected final abstract async extends implements interface trait enum namespace use echo print "
-    "void int float bool boolean string self this global nonlocal del typeof instanceof throws package super type "
-    "readonly declare delete local unset"
-)
-WORDS = dict.fromkeys(CONTROL.split(), "control") | dict.fromkeys(OTHER.split(), "keyword")
+WORDS_OF = {
+    "Python": (
+        "if elif else for while break continue return try except finally raise yield await with as import from pass "
+        "assert async match case",
+        "def class lambda and or not is in None True False global nonlocal del self",
+    ),
+    "PHP": (
+        f"{CURLY_CONTROL} elseif foreach goto yield match endif endforeach endfor endwhile endswitch include require "
+        "include_once require_once from",
+        "function fn new null true false const static public private protected final abstract readonly extends "
+        "implements interface trait enum class namespace use echo print void int float bool string array mixed never "
+        "self parent and or xor instanceof as global unset isset empty clone",
+    ),
+    "Java": (
+        f"{CURLY_CONTROL} assert",
+        "new null true false void int long short byte char double float boolean var static public private protected "
+        "final abstract extends implements interface enum record class import package this super instanceof throws "
+        "synchronized native transient volatile",
+    ),
+    "JavaScript": SCRIPT,
+    "TypeScript": (
+        SCRIPT[0],
+        f"{SCRIPT[1]} any unknown never number string boolean object symbol bigint type interface enum namespace "
+        "declare readonly public private protected abstract implements keyof infer is satisfies",
+    ),
+    "Shell": ("if then elif else fi for while until do done case esac in select return break continue", ""),
+}
+WORDS = {
+    name: dict.fromkeys(control.split(), "control") | dict.fromkeys(other.split(), "keyword")
+    for name, (control, other) in WORDS_OF.items()
+}
 
-# A text ends with its line when its other end is missing, as in a line that was cut.
+# The longest line of code that is shown. A longer one is cut and ends with three dots.
+LONGEST = 160
+# A text whose other end is missing ends with the lines given, or with its own line when it cannot be longer.
 TEXT = (
     r"""(?P<text>\"{3}.*?(?:\"{3}|\Z)|'{3}.*?(?:'{3}|\Z)"""
     r"""|"(?:[^"\\\n]|\\.)*+"?|'(?:[^'\\\n]|\\.)*+'?|`(?:[^`\\]|\\.)*+`?)"""
@@ -55,7 +85,14 @@ def _tokens(*parts: str) -> re.Pattern[str]:
     return re.compile("|".join(parts), re.DOTALL)
 
 
-CURLY = _tokens(SLASHES, TEXT, NUMBER, NAME)
+CURLY = _tokens(
+    SLASHES,
+    # Between slashes, where a value can start. After a value the slash divides.
+    r"(?P<regex>(?:(?<=[(=,:\[!&|?;{}])|(?<=[(=,:\[!&|?;{}]\s)|(?<=return\s))"
+    r"/(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*+\])++/[a-z]*)",
+    # The sign in `don't` starts no text.
+    TEXT.replace("|'(?:", r"|(?<![A-Za-z])'(?:"), NUMBER, NAME,
+)
 CODE = {
     "Python": _tokens(r"(?P<comment>\#[^\n]*)", TEXT, NUMBER, NAME),
     "PHP": _tokens(r"(?P<comment>//[^\n]*|/\*.*?(?:\*/|\Z)|\#(?!\[)[^\n]*)", TEXT, NUMBER, NAME),
@@ -86,9 +123,12 @@ def wanted(choice: str) -> bool:
     """Whether to color the report: always, never, or only where a person reads it in a terminal."""
     if choice != "auto":
         return choice == "always"
-    if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+    # The log of a build is a file in the end, also when the build has a terminal.
+    if os.environ.get("NO_COLOR") or os.environ.get("CI"):
         return False
-    if os.name == "nt" and "WT_SESSION" not in os.environ:
+    # An old console of Windows would show the codes themselves.
+    able = "WT_SESSION" in os.environ if os.name == "nt" else os.environ.get("TERM", "dumb") != "dumb"
+    if not able:
         return False
     return sys.stdout is not None and sys.stdout.isatty()
 
@@ -119,22 +159,36 @@ class Paint:
 
     def code(self, language: str, lines: list[str]) -> list[str]:
         """Lines of code that belong together, as a text can go on over several of them."""
-        source = "\n".join(lines)
-        tokens = CODE.get(language)
         if language in PAGES:
-            tokens = MARKUP if source.lstrip().startswith(("<", "{")) else CURLY
+            markup = "\n".join(lines).lstrip().startswith(("<", "{"))
+            tokens, language = (MARKUP, language) if markup else (CURLY, "JavaScript")
+        else:
+            tokens = CODE.get(language)
         if not self.on or tokens is None:
             return lines
-        return tokens.sub(self._token, source).split("\n")
+        shown, together = [], []
+        for number, line in enumerate(lines, 1):
+            together.append(line)
+            # The end of a text can be in the part that was cut off, so the next line starts afresh.
+            if number == len(lines) or (line.endswith("...") and len(line.lstrip()) >= LONGEST):
+                shown += tokens.sub(lambda found: self._token(language, found), "\n".join(together)).split("\n")
+                together = []
+        return shown
 
-    def _token(self, found: re.Match[str]) -> str:
+    def _token(self, language: str, found: re.Match[str]) -> str:
         kind, text = found.lastgroup, found.group()
+        words = WORDS.get(language, {})
+        # PHP reads NULL and null as the same word.
+        word = words.get(text.lower() if language == "PHP" else text)
+        before = found.string[max(0, found.start() - 3) : found.start()]
+        if before.endswith((".", "->", "::")) and before != "...":
+            word = None
         if kind in ("name", "call", "word", "function"):
             if kind in ("word", "function"):
                 # A shell calls nearly everything a command.
-                kind = "control" if WORDS.get(text) == "control" else kind.replace("word", "")
-            elif text in WORDS:
-                kind = WORDS[text]
+                kind = word or kind.replace("word", "")
+            elif word:
+                kind = word
             elif text[0].isupper() and not text.isupper():
                 kind = "type"
             else:

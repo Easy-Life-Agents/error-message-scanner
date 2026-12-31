@@ -161,9 +161,9 @@ Useful options:
 - `--language PHP` checks one language. It may be repeated.
 - `--exclude '*/tests'` leaves out every folder named `tests`. It may be repeated.
 - `--format json` gives output for another program.
-- `--color never` leaves the color out. In a terminal the code looks as it does in the dark theme of VS Code, and a file
-  or the log of a build gets plain text. `--color always` keeps the color, for example for `less -R`. A `NO_COLOR` in the
-  environment is followed.
+- `--color never` leaves the color out. In a terminal the code looks as it does in the dark theme of VS Code. A file, a
+  pipe, the log of a build (`CI` is set) and an older Windows console get plain text, and so does everything when
+  `NO_COLOR` is set. `--color always` colors the report whatever is set, for example for `less -R`.
 - `--time-limit 600` stops after ten minutes. The default is 30 minutes, and 0 is no limit.
 - `--fail-on high` changes which findings give exit code 1. The default is `medium`.
 

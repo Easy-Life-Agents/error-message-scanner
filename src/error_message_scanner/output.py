@@ -8,7 +8,7 @@ import textwrap
 from collections import Counter
 from dataclasses import asdict
 
-from .colors import Paint
+from .colors import LONGEST, Paint
 from .model import CALLER, CONSOLE, GOOD, LOG, NOT_JUDGED, PROBLEM, SCREEN, SEVERITIES, Finding, MessageEntry
 from .scan import PLATFORM_LANGUAGE, UNKNOWN, ScanResult
 from .words import EXAMPLE, LEVELS, RULES, join
@@ -38,7 +38,7 @@ VALUES = "    Each { } stands for a value that your code puts in."
 CLOSING = re.compile(r"[)}\]]")
 
 
-def clean(text: str, limit: int = 160) -> str:
+def clean(text: str, limit: int = LONGEST) -> str:
     """One printable line. Scanned code must not send control codes to a terminal."""
     line = " ".join(text.split())
     line = "".join(c if c.isprintable() else "?" for c in line)
