@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -25,7 +26,7 @@ class Ways:
     steps: dict[Key, list[Step]] = field(default_factory=dict)
     by_file: dict[str, list[Key]] = field(default_factory=dict)
     size: int = 0
-    # True when there was no room for one of them.
+    # True when there was no room or no time for one of them.
     full: bool = False
     _found: dict[tuple[Key, str], tuple[list[Step], int]] = field(default_factory=dict)
 
@@ -73,11 +74,14 @@ class Ways:
             before = came[here]
         return way[::-1]
 
-    def fill(self, records: Iterable[Finding | MessageEntry]) -> None:
+    def fill(self, records: Iterable[Finding | MessageEntry], until: float | None = None) -> None:
         """Says of each record that is handed on where its text goes from there."""
         for one in records:
             if one.leads_to is None:
                 continue
+            if until is not None and time.monotonic() >= until:
+                self.full = True
+                return
             way, others = self.of(one.leads_to, one.goes_to)
             if not way:
                 continue

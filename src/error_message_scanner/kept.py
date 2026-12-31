@@ -83,13 +83,33 @@ class Kept:
     scanner: str
 
     @classmethod
-    def open(cls, given: Path) -> Kept:
-        """Makes the folder ready. It holds pieces of the code, so nobody else may read it or write in it."""
+    def open(cls, given: Path, scanned: Path) -> Kept:
+        """Makes the folder ready. It holds pieces of the code, so nobody else may read it or write in it.
+
+        What is kept decides what a report says, so it cannot be a part of the
+        code that is scanned, whose author could have written it.
+        """
         folder = given / FOLDER
         try:
-            given.mkdir(mode=0o700, exist_ok=True)
+            real = given.resolve()
+        except (OSError, RuntimeError) as error:
+            raise KeptError(f"The folder {given} of --cache cannot be used: {error}. Give another one.") from error
+        try:
+            home = Path.home().resolve()
+        except (OSError, RuntimeError):
+            home = None
+        for whole in (scanned, *scanned.parents):
+            # Some keep their whole home folder in Git. That is their own, and not from who wrote the code.
+            theirs = whole == scanned or (whole != home and (whole / ".git").exists())
+            if theirs and real.is_relative_to(whole):
+                raise KeptError(
+                    f"The folder of --cache is inside {whole}, so the code that is scanned could bring its own "
+                    "results. Give a folder outside it, such as ~/.cache/error-message-scanner."
+                )
+        try:
+            real.mkdir(mode=0o700, exist_ok=True)
             # The real path, as a file is only read when it is where its path says.
-            folder = given.resolve() / FOLDER
+            folder = real / FOLDER
             folder.mkdir(mode=0o700, exist_ok=True)
             there = os.lstat(folder)
             if not stat.S_ISDIR(there.st_mode):
@@ -99,9 +119,6 @@ class Kept:
                     f"Somebody else could change what is in {folder}, so it is not used. Give a folder of your own "
                     "with --cache."
                 )
-            ignore = folder / ".gitignore"
-            if not ignore.exists():
-                ignore.write_text("*\n", encoding="utf-8")
         except OSError as error:
             raise KeptError(f"The folder {folder} of --cache cannot be used: {error.strerror}.") from error
         return cls(str(folder), _this_scanner())

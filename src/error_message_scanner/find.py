@@ -6,6 +6,7 @@ import json
 import os
 import re
 import time
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
@@ -41,6 +42,37 @@ class Caller:
     path: str
     line: int
     function: str
+
+
+class Covered:
+    """Lines where something was found already, as ranges that do not touch each other."""
+
+    def __init__(self) -> None:
+        self.begins: list[int] = []
+        self.ends: list[int] = []
+
+    def has(self, begin: int, end: int) -> bool:
+        at = bisect_right(self.begins, end) - 1
+        return at >= 0 and self.ends[at] >= begin
+
+    def add(self, begin: int, end: int) -> None:
+        first, last = bisect_left(self.ends, begin), bisect_right(self.begins, end)
+        if first < last:
+            begin, end = min(begin, self.begins[first]), max(end, self.ends[last - 1])
+        self.begins[first:last], self.ends[first:last] = [begin], [end]
+
+
+@dataclass
+class Calls:
+    """The calls to one function in one file: a few of them, and how many there are."""
+
+    shown: list[Caller] = field(default_factory=list)
+    count: int = 0
+
+    def add(self, call: Caller) -> None:
+        self.count += 1
+        if len(self.shown) < CALLERS_SHOWN:
+            self.shown.append(call)
 
 
 @dataclass
@@ -194,25 +226,22 @@ def _found_in(folder: str, result: ScanResult, texts: int) -> Iterator[Found]:
 def _in_file(folder: str, file: FileResult, texts: int) -> Iterator[Found]:
     named = {finding.fingerprint: finding for finding in file.findings}
     # Where each thing was found already, so that a text inside a message is not given a second time.
-    covered: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    covered: dict[int, Covered] = defaultdict(Covered)
     for entry in file.messages:
         short = replace(entry, source=entry.source[:MOST], text=entry.text and entry.text[:MOST])
         mine = [named[name] for name in entry.findings if name in named]
         for hit in entry.hits:
-            covered[hit.looked_for].append((entry.line, entry.line + entry.source.count("\n")))
+            covered[hit.looked_for].add(entry.line, entry.line + entry.source.count("\n"))
             if entry.written_line and entry.written_path == file.path:
-                covered[hit.looked_for].append((entry.written_line, entry.written_line))
+                covered[hit.looked_for].add(entry.written_line, entry.written_line)
             yield Found(MESSAGE, hit.match, hit.looked_for, folder, hit.score, short, mine)
-
-    def is_covered(looked_for: int, begin: int, end: int = 0) -> bool:
-        return any(first <= max(begin, end) and begin <= last for first, last in covered[looked_for])
 
     for text in file.texts:
         for hit in text.hits:
             # A line of a longer text comes before the whole of it, and says better where it is.
-            if not is_covered(hit.looked_for, text.line, text.line + text.source.count("\n")):
+            if not covered[hit.looked_for].has(text.line, text.line + text.source.count("\n")):
                 about = _entry(file, text.line, text.function, text.source, text.text)
-                covered[hit.looked_for].append((text.line, text.line))
+                covered[hit.looked_for].add(text.line, text.line)
                 yield Found(TEXT, hit.match, hit.looked_for, folder, hit.score, about)
     told = {name for entry in file.messages for name in entry.findings}
     for number, line in file.wanted:
@@ -220,9 +249,9 @@ def _in_file(folder: str, file: FileResult, texts: int) -> Iterator[Found]:
             last = finding.line + finding.source.count("\n")
             if finding.fingerprint not in told and finding.line <= line <= last:
                 about = _entry(file, finding.line, finding.function, finding.source[:MOST])
-                covered[number].append((line, line))
+                covered[number].add(line, line)
                 yield Found(PROBLEM, PLACE, number, folder, 0, about, [finding])
-        if line in file.around and not is_covered(number, line):
+        if line in file.around and not covered[number].has(line, line):
             yield Found(LINE, PLACE, number, folder, 0, _entry(file, line, *file.around[line]))
 
 
@@ -247,7 +276,8 @@ def _add_callers(answer: Answer, until: float | None) -> None:
                 counts.update({(family_of(file.language), name): count for name, count in file.named.items()})
                 holding[-1].append((job, file.named))
     own = {(one.folder, one.about.path) for one in answer.found}
-    calls: dict[tuple[str, str], list[Caller]] = defaultdict(list)
+    # By language and name, then by file. A call from inside a function of that name is kept apart.
+    calls: dict[tuple[str, str], dict[tuple[str, str, bool], Calls]] = defaultdict(lambda: defaultdict(Calls))
     for folder, files in zip(answer.folders, holding, strict=True):
         jobs = [
             job for job, named in files
@@ -257,22 +287,35 @@ def _add_callers(answer: Answer, until: float | None) -> None:
             if file.problem:
                 _not_looked_through(answer, file)
             for call in file.calls:
-                calls[family_of(file.language), call.name].append(Caller(folder, file.path, call.line, call.function))
+                if counts[family_of(file.language), call.name] <= MANY_CALLS or (folder, file.path) in own:
+                    calls[family_of(file.language), call.name][folder, file.path, call.function == call.name].add(
+                        Caller(folder, file.path, call.line, call.function)
+                    )
+    known: dict[tuple[str, str, str, str], tuple[list[Caller], int]] = {}
     for one in answer.found:
-        name, path = one.about.function, one.about.path
+        family, name, path = family_of(one.about.language), one.about.function, one.about.path
         if name in CONSTRUCTORS:
             continue
-        key = family_of(one.about.language), name
-        many = counts[key] > MANY_CALLS
-        # A function that calls itself says nothing about where it starts.
-        mine = [
-            call for call in calls[key]
-            if (call.folder, call.path, call.function) != (one.folder, path, name)
-            and (not many or (call.folder, call.path) == (one.folder, path))
-        ]
-        mine.sort(key=lambda call: ((call.folder, call.path) != (one.folder, path), call.folder != one.folder))
-        one.called_from = mine[:CALLERS_SHOWN]
-        one.called_from_more = (counts[key] if many else len(mine)) - len(one.called_from)
+        if (family, name, one.folder, path) not in known:
+            known[family, name, one.folder, path] = _callers_of(
+                calls[family, name], one.folder, path, counts[family, name]
+            )
+        one.called_from, one.called_from_more = known[family, name, one.folder, path]
+
+
+def _callers_of(
+    calls: dict[tuple[str, str, bool], Calls], folder: str, path: str, count: int
+) -> tuple[list[Caller], int]:
+    """The callers of a function in this file, the nearest first, and how many more there are."""
+    many = count > MANY_CALLS
+    # A function that calls itself says nothing about where it starts.
+    mine = [
+        (place, some) for place, some in calls.items()
+        if place != (folder, path, True) and (not many or place[:2] == (folder, path))
+    ]
+    mine.sort(key=lambda one: (one[0][:2] != (folder, path), one[0][0] != folder))
+    shown = [call for _, some in mine for call in some.shown][:CALLERS_SHOWN]
+    return shown, (count if many else sum(some.count for _, some in mine)) - len(shown)
 
 
 def _not_looked_through(answer: Answer, file: FileResult) -> None:

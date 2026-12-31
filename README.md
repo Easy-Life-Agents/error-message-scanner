@@ -170,9 +170,10 @@ Useful options:
 - `--language PHP` checks one language. It may be repeated.
 - `--exclude '*/tests'` leaves out every folder named `tests` when a folder is scanned. It may be repeated. The report
   says how much was left out, and names a pattern that matched nothing.
-- `--cache .scanner-cache` keeps what was found in each file in that folder. The next scan only takes the files apart that
-  changed, and gives the same report. For 11,000 files of Drupal that took 8 seconds where a scan without it took 35. The
-  folder holds pieces of your code, so keep it as private as the code. What was not used for 30 days is thrown away.
+- `--cache ~/.cache/error-message-scanner` keeps what was found in each file in that folder. The next scan only takes the
+  files apart that changed, and gives the same report. For 11,000 files of Drupal that took 8 seconds where a scan without
+  it took 35. The folder has to be outside the project. It holds pieces of your code, so keep it as private as the code.
+  What was not used for 30 days is thrown away.
 - `--changed-since main` reports only what is in files that changed since that Git commit, branch or tag. The other files
   are still read, as a message can go through them, so add `--cache` to make it fast.
 - `--format short` gives one line for each problem, `file:line: how bad: what: code`, which many editors can open. What
@@ -293,7 +294,8 @@ The code is only read, but it can be written to slow a scan down or to fool whoe
 - A baseline is not written through a link in the folder scanned, or in the Git repository that folder is part of.
 - `--changed-since` starts Git only to list what a commit holds, in a way that runs no program named in the settings of
   the scanned repository and fetches nothing.
-- A `--cache` folder that somebody else could write in is not used, as it decides what the report says.
+- A `--cache` folder decides what the report says. One inside the scanned project, or that somebody else could write in,
+  is refused.
 - Both reports show pieces of the source as they are, which can include a password written in the code. Keep a report as
   private as the code, and so the log of a build that prints one.
 - Those pieces can hold HTML. Escape every value of the JSON before you show it on a page.

@@ -198,6 +198,11 @@ def _find(part: str, text: str, start: int) -> int:
 
 def _shared(ends: str, begins: str) -> str:
     """The most words that one text ends with and the other begins with."""
+    # It cannot be longer than the other text, and trying each word of a long line would take too long.
+    cut = len(ends) - len(begins)
+    if cut > 0:
+        at = ends.find(" ", cut - 1)
+        ends = ends[at + 1 :] if at >= 0 else ""
     words = ends.split(" ")
     first = begins.split(" ", 1)[0]
     for place, word in enumerate(words):

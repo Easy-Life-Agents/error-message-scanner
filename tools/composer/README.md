@@ -90,7 +90,7 @@ and `--find -` reads the lines of another program. [More about it](https://githu
 | `--find TEXT`, `--find-at FILE:LINE` | Shows where a message comes from, see above |
 | `--format json` | Output for another program |
 | `--format short` | One line for each problem |
-| `--cache FOLDER` | Keeps what was found there, so that the next scan is faster. It holds pieces of the code |
+| `--cache FOLDER` | Keeps what was found there, so that the next scan is faster. It has to be outside the project, and holds pieces of the code |
 | `--changed-since main` | Reports only on files that changed since a Git commit, branch or tag |
 | `--rounds 1` | How often to go on into other files to follow a message |
 | `--color never` | Leaves out the color that a terminal gets |

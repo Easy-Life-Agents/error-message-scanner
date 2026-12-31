@@ -266,7 +266,7 @@ def _follow(
     missed, why, more = _read_until_known(files, read, above, until, ways, rounds)
     for file in files:
         if file.language:
-            ways[family_of(file.language)].fill([*file.findings, *file.messages])
+            ways[family_of(file.language)].fill([*file.findings, *file.messages], until)
     return missed, why, any(one.full for one in ways.values()), more
 
 
@@ -643,12 +643,12 @@ def scan(
     `cache` is a folder to keep what was found in, for the next scan.
     """
     result = ScanResult(changed_since=changed_since)
-    earlier = Kept.open(cache) if cache is not None else None
+    earlier = Kept.open(cache, itself(root)) if cache is not None else None
     # Every path opened is a real one, so that a link found in it later was put there during the scan.
     top = itself(root)
     seconds = MAX_SCAN_SECONDS if seconds is None else seconds
     until = time.monotonic() + seconds if seconds else None
-    before = files_at(top.parent if root.is_file() else top, changed_since) if changed_since else {}
+    before = files_at(top.parent if root.is_file() else top, changed_since, until) if changed_since else {}
     work: list[Job] = []
     exclude = [pattern for pattern in exclude or [] if pattern]
     used: set[str] = set()
@@ -808,10 +808,15 @@ def scan(
         result.problems.append(f"Not every message was followed to where it is written, {stopped}")
     read_as = {job[1]: job for job in work}
     if no_room:
-        result.problems.append("There was no room to list the files every message passes through")
-    changed = {
-        path for path, job in read_as.items() if is_changed(job[0], before.get(path), MAX_BYTES)
-    } if changed_since else set()
+        result.problems.append("There was no room or no time to list the files every message passes through")
+    changed: set[str] = set()
+    late = False
+    for file in files if changed_since else ():
+        if not late and until is not None and time.monotonic() >= until:
+            late = True
+            result.problems.append("Not every file was compared with the commit, the time limit of the scan was over")
+        if not file.problem and (late or is_changed(read_as[file.path][0], before.get(file.path), MAX_BYTES)):
+            changed.add(file.path)
     for file in files:
         if file.problem:
             result.name(result.problems, file.problem)

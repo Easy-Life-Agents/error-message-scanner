@@ -113,8 +113,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--cache", type=Path, metavar="FOLDER",
-        help="keep what was found in this folder, so that the next scan only takes apart what changed; it holds pieces "
-        "of the code",
+        help="keep what was found in this folder, so that the next scan only takes apart what changed; it has to be "
+        "outside the project, and holds pieces of the code",
     )
     parser.add_argument(
         "--rounds", type=_count, metavar="N",

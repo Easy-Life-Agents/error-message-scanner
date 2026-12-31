@@ -358,3 +358,96 @@ def test_two_scans_give_the_same_report(tmp_path, capsys):
         first = capsys.readouterr().out
         main([str(tmp_path), "--format", "json", *arguments])
         assert capsys.readouterr().out == first
+
+
+# Code that is made to harm
+
+def test_a_cache_inside_the_project_is_refused(tmp_path, capsys):
+    put(tmp_path, {"src/a.py": BAD})
+    commit(tmp_path)
+    for scanned, cache in ((tmp_path, tmp_path / "c"), (tmp_path / "src", tmp_path / "c"), (tmp_path, tmp_path)):
+        assert main([str(scanned), "--cache", str(cache)]) == 2
+        assert "is inside" in capsys.readouterr().err
+    assert not (tmp_path / "c").exists() and not (tmp_path / kept.FOLDER).exists()
+    assert main([str(tmp_path / "src/a.py"), "--cache", str(tmp_path / "src")]) == 2
+
+
+def test_a_home_folder_in_git_can_hold_the_cache(tmp_path, capsys, monkeypatch):
+    put(tmp_path, {"work/src/a.py": BAD, "notes/a.py": BAD})
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "work/.git").mkdir()
+    for scanned in ("work", "work/src", "notes"):
+        assert main([str(tmp_path / scanned), "--cache", str(tmp_path / "cache")]) == 1
+    assert main([str(tmp_path / "work/src"), "--cache", str(tmp_path / "work/cache")]) == 2
+    assert main([str(tmp_path), "--cache", str(tmp_path / "cache")]) == 2
+    assert "is inside" in capsys.readouterr().err
+
+
+def tree(folder, lines):
+    given = "".join(f"{line}\0" for line in lines).encode()
+    done = subprocess.run(
+        ["git", "-C", str(folder), "mktree", "-z", "--missing"], input=given, check=True, capture_output=True,  # noqa: S607
+    )
+    return done.stdout.decode().strip()
+
+
+def head_at(folder, name):
+    done = subprocess.run(
+        ["git", "-C", str(folder), "-c", "user.name=a", "-c", "user.email=a@example.com",  # noqa: S607
+         "commit-tree", "-m", "x", name],
+        check=True, capture_output=True,
+    )
+    return done.stdout.decode().strip()
+
+
+def test_a_commit_that_lists_files_without_end_is_given_up(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(changed, "MOST_LISTED", 3_000_000)
+    monkeypatch.setattr(changed._Lister, "room", 3_000_000)
+    put(tmp_path, {"a.py": BAD})
+    commit(tmp_path)
+    name = tree(tmp_path, [f"100644 blob {'1' * 40}\tf{n}" for n in range(20)])
+    for _ in range(9):
+        name = tree(tmp_path, [f"040000 tree {name}\td{n:02}" for n in range(20)])
+    begun = time.monotonic()
+    assert main([str(tmp_path), "--changed-since", head_at(tmp_path, name)]) == 2
+    assert "too many files" in capsys.readouterr().err and time.monotonic() - begun < 20
+
+
+def test_repositories_that_name_themselves_are_looked_into_once(tmp_path):
+    put(tmp_path, {"a.py": BAD, "in/a.py": BAD, "out/a.py": BAD})
+    for name in (tmp_path / "in", tmp_path / "out"):
+        commit(name)
+    git(tmp_path, "init", "-q")
+    (tmp_path / "link").symlink_to(tmp_path / "out")
+    entries = [f"160000 commit {'1' * 40}\t{name}" for name in (".", "..", "link", "gone")]
+    name = head_at(tmp_path, tree(tmp_path, entries))
+    ran = []
+
+    class Watched(changed._Lister):
+        def git(self, folder, *arguments):
+            ran.append(folder)
+            return super().git(folder, *arguments)
+
+    assert Watched(time.monotonic() + 60).files(tmp_path.resolve(), name) == {}
+    assert ran == [tmp_path.resolve()]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has no named pipes in folders")
+def test_the_time_limit_also_holds_for_git(tmp_path, capsys):
+    put(tmp_path, {"a.py": BAD})
+    commit(tmp_path)
+    (tmp_path / ".git/config").unlink()
+    os.mkfifo(tmp_path / ".git/config")
+    begun = time.monotonic()
+    assert main([str(tmp_path), "--changed-since", "HEAD", "--time-limit", "1"]) == 2
+    assert time.monotonic() - begun < 15
+
+
+def test_a_file_name_cannot_pass_for_a_line_of_the_short_form(tmp_path, capsys, monkeypatch):
+    put(tmp_path, {":": "#!/usr/bin/env python3\n" + BAD, "db.py:1: SERIOUS: x.py": BAD})
+    monkeypatch.chdir(tmp_path)
+    main([".", "--format", "short"])
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2 and all(line.startswith('"./') for line in lines)

@@ -269,7 +269,7 @@ def as_short(
     lines = []
     for one in shown:
         title, _ = RULES[one.rule]
-        where = f"{clean(_joined(folder, one.path))}:{one.line}"
+        where = f"{_opened(folder, one.path)}:{one.line}"
         text = f'{LEVELS[one.severity][0]}: {title}: {clean(one.source, 100)} ({one.rule})'
         lines.append(f"{where}: {text}\n")
     notes = [_problems(findings, known)]
@@ -285,8 +285,8 @@ def found_as_short(answer: Answer) -> tuple[str, list[str]]:
         about = one.about
         inside = f", in {clean(about.function)}" if about.function else ""
         end = about.passed_through[-1] if about.passed_through else None
-        goes = f", goes on to {clean(_joined(one.folder, end.path))}:{end.line}" if end else ""
-        where = f"{clean(_joined(one.folder, about.path))}:{about.line}"
+        goes = f", goes on to {_opened(one.folder, end.path)}:{end.line}" if end else ""
+        where = f"{_opened(one.folder, about.path)}:{about.line}"
         lines.append(f"{where}: {_what(one)}: {clean(about.source, 100)}{inside}{goes}\n")
     notes = []
     for number, wanted in enumerate(answer.looked_for):
@@ -330,6 +330,15 @@ def _joined(folder: str, path: str) -> str:
     """A path that can be opened from where the program was started."""
     # A file that was given itself has its own name as its path.
     return folder if os.path.isfile(folder) else os.path.join(folder, path) if folder != "." else path
+
+
+def _opened(folder: str, path: str) -> str:
+    """The path that begins a line of the short form. One made to look like such a line itself is put in quotes."""
+    whole = _joined(folder, path)
+    if not os.path.isabs(whole) and not whole.startswith("."):
+        whole = os.path.join(".", whole)
+    shown = clean(whole)
+    return json.dumps(shown, ensure_ascii=False) if ":" in os.path.splitdrive(shown)[1] else shown
 
 
 def _found(one: Found, paint: Paint) -> list[str]:

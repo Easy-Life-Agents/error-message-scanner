@@ -11,6 +11,10 @@ import hashlib
 import os
 import re
 import subprocess
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .files import read_file, shown_name
@@ -21,8 +25,10 @@ OF_A_HOOK = {
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR", "GIT_NAMESPACE",
 }
 ENTRY = re.compile(rb"\d+ (blob|commit) ([0-9a-f]+)\t(.+)", re.DOTALL)
-# Repositories inside each other that are looked into.
-MOST_INSIDE = 10
+# Repositories inside this one that are looked into.
+MOST_INSIDE = 500
+# What Git may list, in bytes. A hundred thousand files take ten million.
+MOST_LISTED = 50_000_000
 
 
 class ChangedError(Exception):
@@ -39,65 +45,118 @@ def _program() -> str | None:
     return None
 
 
-def _git(folder: Path, *arguments: str) -> bytes:
-    program = _program()
-    if program is None:
-        raise ChangedError("--changed-since needs the program git, which is not installed or not in the PATH.")
-    if Path(program).resolve().is_relative_to(folder):
-        raise ChangedError("The program git that would be run is in the scanned folder, so it was not run.")
-    settings = {name: value for name, value in os.environ.items() if name not in OF_A_HOOK}
-    # A commit that is not here whole is not fetched, as that can run programs too.
-    settings |= {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
-    command = [program, "--no-pager", "-c", "core.fsmonitor=false", "-C", str(folder), *arguments]
-    try:
-        done = subprocess.run(  # noqa: S603 - Git, with the arguments given here and no shell
-            command, env=settings, stdin=subprocess.DEVNULL, capture_output=True, timeout=MOST_SECONDS, check=True,
-        )
-    except subprocess.CalledProcessError as error:
-        why = error.stderr.decode("utf-8", "replace").strip().removeprefix("fatal: ")
-        raise ChangedError(why or f"git ended with code {error.returncode}") from error
-    except subprocess.TimeoutExpired as error:
-        raise ChangedError(f"git took longer than {MOST_SECONDS} seconds") from error
-    except OSError as error:
-        raise ChangedError(f"git could not be started: {error.strerror}") from error
-    return done.stdout
+@dataclass
+class _Lister:
+    """Runs Git for one scan, within the time and the room that the scan has."""
+
+    until: float
+    room: int = MOST_LISTED
+    # The folders looked into, as one repository can name itself as a part of it.
+    seen: set[Path] = field(default_factory=set)
+
+    def git(self, folder: Path, *arguments: str) -> bytes:
+        program = _program()
+        if program is None:
+            raise ChangedError("--changed-since needs the program git, which is not installed or not in the PATH.")
+        if Path(program).resolve().is_relative_to(folder):
+            raise ChangedError("The program git that would be run is in the scanned folder, so it was not run.")
+        settings = {name: value for name, value in os.environ.items() if name not in OF_A_HOOK}
+        # A commit that is not here whole is not fetched, as that can run programs too.
+        settings |= {
+            "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C",
+        }
+        command = [program, "--no-pager", "-c", "core.fsmonitor=false", "-C", str(folder), *arguments]
+        with tempfile.TemporaryFile() as said:
+            try:
+                started = subprocess.Popen(  # noqa: S603 - Git, with the arguments given here and no shell
+                    command, env=settings, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=said,
+                )
+            except OSError as error:
+                raise ChangedError(
+                    f"Git could not be started to list the files of the commit: {error.strerror}. Check that git runs."
+                ) from error
+            listed = self._read(started, folder)
+            said.seek(0)
+            why = said.read(2000).decode("utf-8", "replace").strip().removeprefix("fatal: ")
+        if started.returncode:
+            raise ChangedError(
+                f"Git could not list the files of the commit in {folder}: {why or f'code {started.returncode}'}. "
+                "Try git fsck there."
+            )
+        return listed
+
+    def _read(self, started: subprocess.Popen, folder: Path) -> bytes:
+        """What Git lists. A small repository can be made to list files without end."""
+        late = threading.Event()
+
+        def stop() -> None:
+            late.set()
+            started.kill()
+
+        clock = threading.Timer(max(0.0, self.until - time.monotonic()), stop)
+        clock.start()
+        parts: list[bytes] = []
+        try:
+            while part := started.stdout.read(65_536):
+                parts.append(part)
+                self.room -= len(part)
+                if self.room < 0:
+                    raise ChangedError(f"The commit names too many files in {folder} to compare them all.")
+        finally:
+            if self.room < 0:
+                started.kill()
+            started.stdout.close()
+            started.wait()
+            clock.cancel()
+            # The files are read by other processes, which cannot be started safely beside a thread.
+            clock.join()
+        if late.is_set():
+            raise ChangedError(f"Git took too long to list the files of the commit in {folder}. Try a smaller folder.")
+        return b"".join(parts)
+
+    def files(self, folder: Path, commit: str, above: str = "") -> dict[str, str]:
+        files: dict[str, str] = {}
+        self.seen.add(folder)
+        for entry in self.git(folder, "ls-tree", "-r", "-z", commit).split(b"\0"):
+            found = ENTRY.fullmatch(entry)
+            if found is None:
+                continue
+            kind, name, path = found[1], found[2].decode(), os.fsdecode(found[3])
+            if kind == b"blob":
+                files[shown_name(above + path)] = name
+                continue
+            # A repository inside this one has files of its own, when it was fetched. No link is followed to it.
+            inside = folder / path
+            if {".", ".."} & set(path.split("/")) or inside in self.seen or len(self.seen) >= MOST_INSIDE:
+                continue
+            if inside.resolve() == inside and (inside / ".git").exists():
+                files |= self.files(inside, name, f"{above}{path}/")
+        return files
 
 
-def files_at(folder: Path, commit: str) -> dict[str, str]:
-    """The files of the folder at a commit, by their path as a report shows it, each with the name of its content."""
+def files_at(folder: Path, commit: str, until: float | None = None) -> dict[str, str]:
+    """The files of the folder at a commit, by their path as a report shows it, each with the name of its content.
+
+    `folder` is a real path, and `until` the moment the scan has to end.
+    """
     if not commit or commit.startswith("-"):
         raise ChangedError(f"--changed-since needs a commit, a branch or a tag, and not {commit!r}.")
+    latest = time.monotonic() + MOST_SECONDS
+    lister = _Lister(latest if until is None else min(until, latest))
     try:
-        inside = _git(folder, "rev-parse", "--is-inside-work-tree").strip()
+        inside = lister.git(folder, "rev-parse", "--is-inside-work-tree").strip()
     except ChangedError as error:
-        raise ChangedError(f"--changed-since needs a folder that Git keeps track of: {error}.") from error
+        raise ChangedError(f"--changed-since needs a folder that Git keeps track of. {error}") from error
     if inside != b"true":
         raise ChangedError("--changed-since needs a folder that Git keeps track of.")
     try:
-        name = _git(folder, "rev-parse", "--verify", "--end-of-options", commit + "^{commit}").decode().strip()
+        name = lister.git(folder, "rev-parse", "--verify", "--end-of-options", commit + "^{commit}").decode().strip()
     except ChangedError as error:
         raise ChangedError(
             f"There is no commit, branch or tag called {commit!r} here. A build server often fetches only the last "
             "commit, and then has to be told to fetch the others."
         ) from error
-    return _listed(folder, name, "", 0)
-
-
-def _listed(folder: Path, commit: str, above: str, depth: int) -> dict[str, str]:
-    files: dict[str, str] = {}
-    for entry in _git(folder, "ls-tree", "-r", "-z", commit).split(b"\0"):
-        found = ENTRY.fullmatch(entry)
-        if found is None:
-            continue
-        kind, name, path = found[1], found[2].decode(), os.fsdecode(found[3])
-        if kind == b"blob":
-            files[shown_name(above + path)] = name
-            continue
-        # A repository inside this one has files of its own, when it was fetched.
-        inside = folder / path
-        if depth < MOST_INSIDE and (inside / ".git").exists() and not inside.is_symlink():
-            files |= _listed(inside, name, f"{above}{path}/", depth + 1)
-    return files
+    return lister.files(folder, name)
 
 
 def is_changed(full: str, name: str | None, most: int) -> bool:

@@ -3,6 +3,7 @@
 import io
 import json
 import re
+import time
 
 import pytest
 
@@ -292,3 +293,29 @@ def test_calls_that_are_written_in_other_ways(tmp_path, capsys):
     })
     one, = ask(capsys, tmp_path, "--find", "The order is gone")["found"]
     assert [(call["path"], call["function"]) for call in one["called_from"]] == [("b.ts", "one"), ("c.ts", "two")]
+
+
+def test_a_long_line_of_the_same_word_is_not_slow():
+    search = Search(("could not find the" + " in the" * 2800,))
+    begun = time.process_time()
+    for n in range(300):
+        search.hits(f"Could not find the {{a}} in the {{b}} of table {n}")
+    assert time.process_time() - begun < 5
+
+
+def test_many_places_and_many_calls_are_not_slow(tmp_path, capsys, monkeypatch):
+    put(tmp_path, {
+        "a.py": "def f():\n" + "    x = 'The disk of the server is full'\n" * 12_000,
+        **{f"b{n}.py": "f()\n" * 5_000 for n in range(5)},
+    })
+    begun = time.monotonic()
+    shown = ask(capsys, tmp_path, "--find", "The disk of the server is full", "--limit", "0")
+    assert len(shown["found"]) == 12_000 and time.monotonic() - begun < 25
+
+
+def test_ranges_of_lines_are_put_together():
+    covered = find.Covered()
+    for begin, end in ((5, 6), (1, 2), (9, 12), (6, 9), (20, 20)):
+        covered.add(begin, end)
+    assert list(zip(covered.begins, covered.ends, strict=True)) == [(1, 2), (5, 12), (20, 20)]
+    assert covered.has(2, 4) and covered.has(12, 12) and not covered.has(3, 4) and not covered.has(13, 19)
