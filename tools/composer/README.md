@@ -48,12 +48,12 @@ above works in both.
         6 | catch (\Exception $e) {
         7 | }
 
-        If anything goes wrong here, nobody is told: there is no message and nothing in the log.
+        If anything goes wrong here, it looks as if nobody is told: this scanner found no message and
+        nothing in the log.
 
         To fix it, do one of these:
-          - Write the error in the log, for example: Could not load the invoice {$invoice_id}:
-            {$e->getMessage()}.
-          - Let the error continue, so that the code that called this can deal with it.
+          - Write the error in the log, for example: Could not load the invoice {$invoice_id}: {$e->getMessage()}.
+          - Do not catch it here, or raise it again, so that the code that called this can deal with it.
           - If this is on purpose, say why in a comment here: // error-scan: ok <your reason>
         Each { } stands for a value that your code puts in.
 

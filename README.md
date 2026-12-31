@@ -106,11 +106,12 @@ For each problem, the report shows the code, says what goes wrong for people, an
         4 | except Exception:
         5 |     pass
 
-        If anything goes wrong here, nobody is told: there is no message and nothing in the log.
+        If anything goes wrong here, it looks as if nobody is told: this scanner found no message and
+        nothing in the log.
 
         To fix it, do one of these:
           - Write the error in the log, and say what the program was doing.
-          - Let the error continue, so that the code that called this can deal with it.
+          - Do not catch it here, or raise it again, so that the code that called this can deal with it.
           - If this is on purpose, say why in a comment here: # error-scan: ok <your reason>
 
 It has one part for each language, the worst problems first, and ends with totals. The name in brackets is the rule:
@@ -129,9 +130,9 @@ How bad a problem is:
 
 | Word | For `--fail-on` | What it means |
 |---|---|---|
-| SERIOUS | `high` | An error, or what caused it, is lost, so nobody can find out what went wrong. |
-| IMPORTANT | `medium` | An error is hard to notice or hard to understand. |
-| MINOR | `low` | The message helps, and could help more. |
+| SERIOUS | `high` | An error, or what caused it, is lost, so finding out what went wrong is hard. |
+| IMPORTANT | `medium` | An error can be missed or misunderstood. |
+| MINOR | `low` | People get a message, and it could be better. |
 
 A message is scored on four parts: what was being done, which item, the cause, and what to do next. The score
 comes from fixed rules about the words. It is a guide, and it cannot tell whether a message is true.
@@ -237,9 +238,9 @@ The code is only read, but it can be written to slow a scan down or to fool whoe
 
     Every error message:
       src/ports.py
-        12  good  raise ValueError  "The port {port} is not free, choose another"
-        20  problem  raise ValueError  "Failed"
-        31  not-judged  raise ValueError  (Its text is held in a variable or made by another call.)
+        line 12, good: raise ValueError  "The port {port} is not free, choose another"
+        line 20, with a problem: raise ValueError  "Failed"
+        line 31, could not be judged: raise ValueError  (Its text comes from a variable or another call, so it cannot be read here.)
 
 Each finding also has a `suggested_message`: a better message as a whole, such as "The path {$path} is invalid. Check
 its value." It is made from the words and values in the code. When those do not tell enough it is empty, and

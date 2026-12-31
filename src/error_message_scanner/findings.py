@@ -9,7 +9,7 @@ from .languages.follow import GIVEN_BY_CALLER, JUDGED_THERE, TWO_PLACES, WRITTEN
 from .model import GOOD, NOT_JUDGED, PROBLEM, FileFacts, Finding, Function, Handler, MessageEntry, Report
 from .scoring import POINTS, can_judge, missing_points, shows_raw_error
 from .suggested import better_message, message_for_catch
-from .words import left_out, lost_cause, silent_catch, switched_off
+from .words import left_out, lost_cause, shown_to_a_person, silent_catch, switched_off
 
 GENERIC_EXCEPTIONS = {"Exception", "BaseException", "RuntimeError", "ValueError", "TypeError", "ErrorException"}
 GENERIC_ERRORS = GENERIC_EXCEPTIONS | {
@@ -61,13 +61,13 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
             if handler.accepted or handler.line in facts.accepted:
                 continue
             better = message_for_catch(handler, language)
-            problem, suggestion = silent_catch(handler.broad, language, better)
+            problem, suggestion = silent_catch(handler.broad, language, better, handler.source)
             add(
                 "silent-catch", "high" if handler.broad else "medium", *where,
                 problem, suggestion=suggestion, suggested_message=better,
             )
         elif not any(r.has_cause for r in handler.reports):
-            problem, suggestion = lost_cause(language, handler.error_names)
+            problem, suggestion = lost_cause(language, handler.caught, handler.source)
             for line, source in handler.unchained:
                 add(
                     "lost-cause",
@@ -77,7 +77,7 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
                 )
 
     for hidden in facts.suppressions:
-        problem, suggestion = hidden.words or switched_off(language)
+        problem, suggestion = hidden.words or switched_off(language, hidden.source)
         add(
             "suppressed-error", "medium", hidden.line, hidden.source, hidden.function, problem, suggestion=suggestion,
         )
@@ -160,9 +160,7 @@ def _judge(
             "raw-error-on-screen", "medium" if technical else "low", *where,
             "The text of the caught error is shown to the person using the program. It is written for "
             "programmers: that person cannot tell what to do, and it can give away details such as names of files.",
-            suggestion=better or (
-                "Say in plain words what failed and what to do next, and write the text of the error in the log."
-            ),
+            suggestion=shown_to_a_person(better, report.handler.is_logged),
             suggested_message=better, goes_to=report.goes_to,
         )
         return finding, None if finding else ACCEPTED, None, []

@@ -161,7 +161,7 @@ def test_good_messages_never_fail_the_scan(tmp_path, capsys):
     (tmp_path / "a.py").write_text("raise ValueError(f'The port {port} is not free, choose another')\n")
     code, text = run(capsys, tmp_path, "--all-messages")
     assert code == 0
-    assert "Error messages: 1:\n        1 good\n" in text
+    assert "1 error message:\n        1 good\n" in text
 
 
 @pytest.mark.parametrize(

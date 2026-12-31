@@ -107,6 +107,12 @@ class Handler:
     body_start: int = 0
     accepted: bool = False
     parent: Handler | None = None
+    # The name the catch itself gives the error, or an empty text. `error_names` gets others later.
+    caught: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.caught is None:
+            self.caught = next(iter(self.error_names)) if len(self.error_names) == 1 else ""
 
     @cached_property
     def is_logged(self) -> bool:

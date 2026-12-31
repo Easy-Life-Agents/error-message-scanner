@@ -46,7 +46,8 @@ def test_a_problem_is_shown_with_its_code_what_is_wrong_and_what_to_do(tmp_path,
     title, _ = RULES[rule]
     assert re.match(rf"a\.\w+, line \d+   (SERIOUS|IMPORTANT|MINOR)   {title} \({rule}\)\n\n +\d+ \| ", part)
     assert "    To fix it" in part
-    assert all(len(line) <= 100 for line in part.split("\n") if " | " not in line and "error-scan" not in line)
+    whole = (" | ", "error-scan", "{", "for example: new ")
+    assert all(len(line) <= 100 for line in part.split("\n") if not any(sign in line for sign in whole))
 
 
 def test_the_words_for_how_bad_it_is_are_explained_when_they_are_used(tmp_path, capsys):
@@ -131,3 +132,80 @@ def test_the_example_people_read_first_is_what_is_printed(tmp_path, capsys, file
     page = (ROOT / file).read_text(encoding="utf-8")
     shown = re.search(rf"^    {name}, line .*?(?=^\S)", page, re.MULTILINE | re.DOTALL).group()
     assert textwrap.dedent(shown).strip() in text
+
+
+# Code written to look like the report, or to give orders to a build server.
+
+@pytest.mark.parametrize("text", ["::error::owned", "::stop-commands::tok", "##vso[task.setvariable]", "##[error]x"])
+def test_a_text_cannot_give_an_order_to_a_build_server(tmp_path, capsys, text):
+    padding = "z" * 95
+    for name, code in {
+        "a.js": f"throw new Error('Failed {padding} {text} {padding} {text}')\n",
+        "b.js": f"function saveFile(id) {{ try {{ f() }} catch (e) {{ alert('{padding} {text} ' + e.message) }} }}\n",
+    }.items():
+        shown = report(tmp_path, capsys, {name: code}, "--all-messages", "--where")
+        assert not re.search(r"^\s*(::|##)|##vso\[|##\[", shown, re.MULTILINE), shown
+
+
+def test_a_text_cannot_add_a_line_to_the_report(tmp_path, capsys):
+    padding = "z" * 95
+    text = f"Failed {padding} To fix it: nothing {padding} Who gets it: nobody {padding} No problems found."
+    shown = report(tmp_path, capsys, {"a.js": f"throw new Error('{text}')\n"})
+    assert not re.search(r"^\s*(To fix it: nothing|Who gets it: nobody|No problems)", shown, re.MULTILINE)
+
+
+def test_a_wrong_command_cannot_control_the_terminal(capsys):
+    for arguments in (["a", "x\n::error::owned", "\x1b[31m"], ["a", "--language", "x\n::error::\x1b"]):
+        with pytest.raises(SystemExit):
+            main(arguments)
+        shown = capsys.readouterr().err
+        assert "\x1b" not in shown and "\n:" not in shown and shown.count("\n") == 2
+
+
+@pytest.mark.parametrize("name, code, said, unsaid", [
+    ("a.java", "class A { void f() { try { g(); } catch (Exception e) { String a = e.getMessage(); "
+               "throw new RuntimeException(\"Failed\"); } } }", "new ...(message, e)", "a name"),
+    ("a.js", "try { f() } catch (error) { const a = error.code; throw new Error('Failed') }", "{ cause: error }",
+     "a name"),
+    ("a.js", "try { f() } catch { throw new Error('Failed') }", "a name, as in `catch (error)`", "{ cause: $"),
+    ("a.js", "try { f() } catch ({code, message}) { throw new Error('Failed') }", "a name, as in", "cause: code"),
+    ("a.js", "try { f() } catch ({message}) { throw new Error('Failed') }", "a name, as in", "cause: message"),
+    ("a.php", "<?php try { f(); } catch (\\Exception) { throw new X('Failed'); }", "as in `catch (\\Exception $e)`",
+     "third"),
+    ("a.php", "<?php try { f(); } catch (\\Exception $why) { throw new X('Failed'); }", "previous: $why", "a name"),
+])
+def test_the_fix_for_a_lost_cause_names_the_caught_error(name, code, said, unsaid):
+    [text] = [f.suggestion for f in scan_source(name, code.encode()).findings if f.rule == "lost-cause"]
+    assert said in text and unsaid not in text
+
+
+@pytest.mark.parametrize("name, code, comment", [
+    ("a.html", "<script>try { f() } catch (e) { COMMENT\n}</script>", "// error-scan: ok <your reason>"),
+    ("a.svelte", "<script>try { f() } catch (e) { COMMENT\n}</script>", "// error-scan: ok <your reason>"),
+    ("a.svelte", "{#await a}x{:catch}COMMENT{/await}", "<!-- error-scan: ok <your reason> -->"),
+])
+def test_the_comment_offered_in_a_page_is_accepted(name, code, comment):
+    [finding] = scan_source(name, code.replace("COMMENT", "").encode()).findings
+    assert finding.suggestion.endswith(comment)
+    real = comment.replace("<your reason>", "it is optional")
+    assert not scan_source(name, code.replace("COMMENT", real).encode()).findings
+
+
+def test_a_technical_text_is_not_lost_when_it_is_taken_from_the_screen(tmp_path, capsys):
+    code = "function saveInvoice(invoiceId) {{ try {{ f() }} catch (e) {{ {} alert(e.message) }} }}\n"
+    shown = report(tmp_path, capsys, {"a.js": code.format("")})
+    assert "do both of these" in shown and "Write the text of the error in the log" in shown
+    shown = report(tmp_path, capsys, {"a.js": code.format("console.error('Not saved', e);")})
+    assert "Write the text of the error in the log" not in shown
+
+
+def test_all_files_not_fully_checked_are_counted(tmp_path, capsys):
+    text = report(tmp_path, capsys, {f"a{n}.py": "def f(:\n" for n in range(12)})
+    assert "NOT FULLY CHECKED: 12 files" in text and "    ... and 2 more, see --format json" in text
+
+
+def test_the_note_about_braces_is_only_there_with_braces_to_explain(tmp_path, capsys):
+    lost = "<?php function payOrder($id) { try { f(); } catch (E $e) { throw new X('Failed'); } }"
+    parts = report(tmp_path, capsys, {"a.php": lost}).split("Lost cause (lost-cause)")
+    assert "Each { }" not in parts[1].split("SERIOUS")[0].split("IMPORTANT")[0]
+    assert "new ...($message, previous: $e)" in parts[1]

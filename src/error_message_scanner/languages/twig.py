@@ -492,6 +492,7 @@ class Template:
         handler.source = self._restore(handler.source)
         handler.unchained = [(at, self._restore(text)) for at, text in handler.unchained]
         handler.error_names = {self.stand.plain(name) for name in handler.error_names}
+        handler.caught = self.stand.plain(handler.caught)
         self._restore_function(handler.function)
         return self.facts.has_room(len(handler.source) + sum(len(text) for _, text in handler.unchained))
 

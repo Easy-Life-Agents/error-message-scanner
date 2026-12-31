@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import signal
 import sys
 import threading
@@ -38,6 +39,8 @@ class _Parser(argparse.ArgumentParser):
         if message.endswith("are required: path"):
             message = "Say which folder or file to scan, for example: error-message-scanner src"
         message = message.removeprefix("argument ")
+        message = message.replace("expected one argument", "a value has to follow this option")
+        message = output.clean(re.sub(r"^unrecognized arguments:", "Not an option of this scanner:", message), 400)
         self.exit(2, f"{message}\nNothing was scanned. To see every option: error-message-scanner --help\n")
 
 

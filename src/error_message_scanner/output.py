@@ -22,12 +22,15 @@ BUILD_COMMAND = re.compile(r"^:(?=:)|#(?=#(?:\[|vso\[|teamcity\[))", re.IGNORECA
 PLACES = {
     SCREEN: "the person using the program",
     LOG: "whoever reads the log",
-    CALLER: "the code that called this",
+    CALLER: "another part of the program, which can show it or log it",
     CONSOLE: "whoever looks at the console",
 }
 STATUSES = {GOOD: "good", PROBLEM: "with a problem", NOT_JUDGED: "could not be judged"}
 # Lines of code shown for one problem.
 MAX_LINES = 6
+MAX_PATHS = 10
+# The rules whose words repeat a text of the code.
+GIVES_TEXT = {"vague-message", "weak-message"}
 WIDTH = 100
 VALUES = "    Each { } stands for a value that your code puts in."
 CLOSING = re.compile(r"[)}\]]")
@@ -70,7 +73,7 @@ def as_text(
         lines += [*([""] if lines[-1] else []), "What the words mean:"]
         lines += [
             line for severity, (word, meaning) in LEVELS.items() if any(f.severity == severity for f in findings)
-            for line in _wrapped(f"{word} ({severity} for --fail-on): {meaning}.")
+            for line in _wrapped(f"{word} (called {severity} in the options): {meaning}.")
         ]
         lines.append("")
     if known:
@@ -80,18 +83,19 @@ def as_text(
             f"NOT FULLY CHECKED: {_files(len(result.partly_read))} with code this scanner could not understand. It may "
             "have missed something there:"
         )
-        lines += [f"    {clean(path)}" for path in result.partly_read[:10]]
+        lines += _some(result.partly_read)
     if result.skipped_folders:
         lines.append(
-            f"Not checked: {_count(len(result.skipped_folders), 'folder')} left out. Those are hidden folders, code of "
-            "others such as vendor and node_modules, and what --exclude names. To see which, use --format json."
+            f"Not checked: {_count(len(result.skipped_folders), 'folder')}. The scanner leaves out hidden folders, "
+            "code of others such as vendor and node_modules, and what you name with --exclude. To see which, use "
+            "--format json."
         )
     if result.links:
         lines.append(
             f"NOT CHECKED: {_count(len(result.links), 'link')} to a file or folder somewhere else. To check one, scan "
             "the real file or folder:"
         )
-        lines += [f"    {clean(path)}" for path in result.links[:10]]
+        lines += _some(result.links)
     lines += [f"NOT CHECKED: {clean(problem)}" for problem in result.problems]
     lines += [
         f"Not checked: {_files(n, name)}, because --language asks for something else."
@@ -109,12 +113,16 @@ def _finding_list(findings: list[Finding], limit: int) -> list[str]:
         lines.append(
             f"{clean(finding.path)}, line {finding.line}   {LEVELS[finding.severity][0]}   {title} ({finding.rule})"
         )
-        lines += ["", *_code(finding), "", *_wrapped(finding.problem)]
+        lines += ["", *_code(finding), "", *_problem(finding)]
         if finding.written_line:
             lines.append(f"    The message is written in {clean(finding.written_path)}, line {finding.written_line}.")
         if finding.goes_to and finding.rule != "raw-error-on-screen":
             lines.append(f"    Who gets it: {PLACES[finding.goes_to]}.")
-        lines += ["", *_fix(finding), ""]
+        lines += ["", *_fix(finding)]
+        better = finding.suggested_message
+        if ("{" in better and better in finding.suggestion) or (finding.rule in GIVES_TEXT and "{" in finding.problem):
+            lines.append(VALUES)
+        lines.append("")
     if limit and len(findings) > limit:
         lines += [f"{len(findings) - limit} more not shown. Use --limit 0 to see all of them.", ""]
     return lines
@@ -139,25 +147,45 @@ def _code(finding: Finding) -> list[str]:
     return lines
 
 
+def _some(paths: list[str]) -> list[str]:
+    more = [f"    ... and {len(paths) - MAX_PATHS:,} more, see --format json"] if len(paths) > MAX_PATHS else []
+    return [f"    {clean(path)}" for path in paths[:MAX_PATHS]] + more
+
+
 def _wrapped(text: str, start: str = "    ") -> list[str]:
-    """Lines short enough to read, with those after the first set in as far as it is."""
-    return textwrap.wrap(
-        clean(text, 900), WIDTH, initial_indent=start, subsequent_indent=" " * len(start),
-        break_long_words=False, break_on_hyphens=False,
+    """Lines short enough to read, with those after the first set in as far as it is.
+
+    Only for the words of this scanner. A text of the scanned code could be cut so that a part of it looks like a line
+    of the report, and has to stay on one line.
+    """
+    lines = textwrap.wrap(
+        clean(text, 900), WIDTH - len(start), break_long_words=False, break_on_hyphens=False,
     )
+    return [(" " * len(start) if number else start) + clean(line, 900) for number, line in enumerate(lines)]
+
+
+def _problem(finding: Finding) -> list[str]:
+    message, quote, lacks = finding.problem.rpartition('". It does not say ')
+    if not quote:
+        return _wrapped(finding.problem)
+    return [f"    {clean(message, 300)}\".", *_wrapped(f"It does not say {lacks}")]
 
 
 def _fix(finding: Finding) -> list[str]:
     better = finding.suggested_message
     if better and finding.suggestion == better:
-        lines = ["    To fix it, write a message such as this one:", f"      {clean(better, 700)}"]
-        if "{" in better:
-            lines.append(VALUES)
-        return lines
+        return ["    To fix it, write a message such as this one:", f"      {clean(better, 700)}"]
     ways = finding.suggestion.split("\n")
+    if finding.rule == "raw-error-on-screen" and (better or len(ways) > 1):
+        shown = [f"      - {clean(way, 700)}" for way in ways]
+        return ["    To fix it, do both of these:" if len(ways) > 1 else "    To fix it:", *shown]
     if len(ways) > 1:
-        lines = ["    To fix it, do one of these:", *(line for way in ways for line in _wrapped(way, "      - "))]
-        return [*lines, VALUES] if "{" in better and better in finding.suggestion else lines
+        lines = ["    To fix it, do one of these:"]
+        for way in ways:
+            # A message and an example of code stay on one line, for the same reason, and so that they can be copied.
+            whole = (better and better in way) or "for example: new " in way
+            lines += [f"      - {clean(way, 700)}"] if whole else _wrapped(way, "      - ")
+        return lines
     lines = ["    To fix it:", *_wrapped(finding.suggestion, "      ")]
     if finding.rule in ("no-message", "vague-message", "weak-message", "raw-error-on-screen"):
         lines += ["    An example of a good message:", f"      {EXAMPLE}"]
@@ -177,7 +205,7 @@ def _language_totals(
     lines.append(f"    Errors are reported in {_count(places.total(), 'place')}{':' if places else '.'}")
     lines += [f"        {places[key]:,} for {words}" for key, words in PLACES.items() if places[key]]
     counts = result.statuses[language]
-    lines.append(f"    Error messages: {counts.total():,}{':' if counts.total() else '.'}")
+    lines.append(f"    {_count(counts.total(), 'error message')}{':' if counts.total() else '.'}")
     lines += [f"        {counts[key]:,} {words}" for key, words in STATUSES.items() if counts[key]]
     return [*lines, ""]
 

@@ -38,7 +38,7 @@ def test_the_report_has_one_part_for_each_language(mixed, capsys):
     assert "c.py" not in text[php:python]
     assert "PHP: 2 files checked\n    Platform rules used: Drupal\n" in text
     assert "Python: 1 file checked\n    1 problem found: 1 important.\n" in text
-    assert "    Error messages: 2:\n        1 with a problem\n        1 could not be judged\n" in text[python:]
+    assert "    2 error messages:\n        1 with a problem\n        1 could not be judged\n" in text[python:]
     assert text.endswith("Not checked: 1 Ruby file. This scanner does not read Ruby yet.\n")
 
 
