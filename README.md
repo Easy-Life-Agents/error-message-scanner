@@ -163,6 +163,7 @@ package.
 It never guesses. A message stays `not-judged` when its text comes from a database, a server or a person, is put
 together step by step, is picked from a list, or when a name could mean two functions or classes.
 
+![The first part of the help in a terminal: how to write the command](https://raw.githubusercontent.com/Easy-Life-Agents/error-message-scanner/main/images/help-usage.png)
 ![The help in a terminal, with every option and what it does](https://raw.githubusercontent.com/Easy-Life-Agents/error-message-scanner/main/images/help.png)
 
 Useful options:
