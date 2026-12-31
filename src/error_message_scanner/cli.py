@@ -215,8 +215,8 @@ def _main(argv: list[str] | None) -> int:
             for path in result.partly_read:
                 shown = output.clean(path)
                 print(f"NOT FULLY CHECKED: {shown} has code this scanner could not understand.", file=sys.stderr)
-            for pattern in result.unused_exclude:
-                print(output.unused(pattern), file=sys.stderr)
+            for line in output.unused(result, colors.WIDTH):
+                print(line, file=sys.stderr)
             if result.nothing_read:
                 print(
                     "No code was checked: none of it is in a language this scanner reads and was asked for.",
@@ -236,7 +236,8 @@ def _main(argv: list[str] | None) -> int:
             colors.Paint(colors.wanted(options.color), colors.drawn(), colors.width()),
         )
         if unfinished(result):
-            text += "\nNot everything could be checked, so this ends with exit code 2. The lines above say why.\n"
+            why = "Not everything could be checked, so this ends with exit code 2. The lines above say why."
+            text += "\n" + "\n".join(output.wrapped(why, colors.width(), "")) + "\n"
     if not _write(text) or unfinished(result):
         return 2
     if options.fail_on == "never":

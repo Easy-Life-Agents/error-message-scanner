@@ -13,7 +13,7 @@ import pytest
 from error_message_scanner.cli import main
 from error_message_scanner.colors import columns
 from error_message_scanner.languages import PACKS
-from error_message_scanner.scan import scan_source
+from error_message_scanner.scan import scan, scan_source
 from error_message_scanner.words import LEVELS, RULES, SIGNS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -356,18 +356,21 @@ TREE = {
 }
 
 
-@pytest.mark.parametrize("patterns, said, files, unused", [
-    ([], None, [], []),
-    (["tests"], "1 folder", [], []),
-    (["*/tests"], "2 folders", [], []),
-    (["*.js"], "1 file", ["b.js"], []),
-    (["tests", "*.js", "tool"], "1 folder and 2 files", ["b.js", "tool"], []),
-    (["*.png", "notes"], None, [], []),
-    (["test"], None, [], ["test"]),
-    (["vendor", ".hidden"], None, [], []),
-    (["*.js", "tset", "tset"], "1 file", ["b.js"], ["tset"]),
+@pytest.mark.parametrize("patterns, said, folders, files, unused", [
+    ([], None, [], [], []),
+    (["tests"], "1 folder", ["tests"], [], []),
+    (["*/tests"], "2 folders", ["tests", "sub/tests"], [], []),
+    (["*.js"], "1 file", [], ["b.js"], []),
+    (["tests", "*.js", "tool"], "1 folder and 2 files", ["tests"], ["b.js", "tool"], []),
+    (["*.png", "notes"], "2 files", [], ["notes", "picture.png"], []),
+    (["test"], None, [], [], ["test"]),
+    (["vendor", ".hidden"], None, [], [], []),
+    # For something inside a folder that is left out in any case.
+    (["vendor/old", "*/vendor/*", "tests", "tests/unit"], "1 folder", ["tests"], [], []),
+    (["*/tset", "vendors/old"], None, [], [], ["*/tset", "vendors/old"]),
+    (["*.js", "tset", "tset", ""], "1 file", [], ["b.js"], ["tset"]),
 ])
-def test_what_was_left_out_on_request_is_said(tmp_path, capsys, patterns, said, files, unused):
+def test_what_was_left_out_on_request_is_said(tmp_path, capsys, patterns, said, folders, files, unused):
     options = [part for pattern in patterns for part in ("--exclude", pattern)]
     text = report(tmp_path, capsys, TREE, *options)
     assert "Not checked: 2 folders. The scanner leaves out hidden folders and code of others" in text
@@ -377,7 +380,86 @@ def test_what_was_left_out_on_request_is_said(tmp_path, capsys, patterns, said, 
         assert "that you left out" not in text
     assert re.findall(r"NOTE: --exclude (\S+) left nothing out", text) == unused
     shown = json.loads(report(tmp_path, capsys, {}, *options, "--format", "json"))
-    assert (shown["files_left_out"], shown["exclude_not_used"]) == (files, unused)
+    assert shown["excluded"] == {"folders": folders, "files": files, "not_named": 0, "not_used": unused}
+    assert set(folders) <= set(shown["folders_left_out"])
+
+
+def test_one_file_has_nothing_to_leave_out(tmp_path, capsys):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    main([str(tmp_path / "a.py"), "--exclude", "tests"])
+    assert "--exclude" not in capsys.readouterr().out
+
+
+def test_what_is_left_out_is_never_opened(tmp_path, monkeypatch):
+    os.mkfifo(tmp_path / "pipe")
+    for name in ("a.ts", "tool"):
+        (tmp_path / name).write_text("#!/bin/bash\n")
+    monkeypatch.setattr("error_message_scanner.scan.first_bytes", lambda *_: pytest.fail("opened"))
+    result = scan(tmp_path, ["*"])
+    assert result.excluded["file"] == 3 and not result.problems
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can open every folder")
+def test_a_folder_whose_files_cannot_be_opened_can_be_left_out(tmp_path, capsys):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "nox").mkdir()
+    (tmp_path / "nox/b.py").write_text("x = 1\n")
+    (tmp_path / "nox").chmod(0o400)
+    try:
+        assert main([str(tmp_path), "--exclude", "nox/*"]) == 0
+    finally:
+        (tmp_path / "nox").chmod(0o700)
+
+
+def test_many_names_left_out_on_request_do_not_make_a_scan_incomplete(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("error_message_scanner.scan.MAX_EXCLUDED", 19)
+    monkeypatch.setattr("error_message_scanner.scan.MAX_NAMED", 20)
+    for name in ("a.py", "first.js", "other.js", "third.js"):
+        (tmp_path / name).write_text("x = 1\n")
+    assert main([str(tmp_path), "--exclude", "*.js", "--format", "json"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["excluded"] == {"folders": [], "files": ["first.js"], "not_named": 2, "not_used": []}
+    assert "3 files that you left out" in report(tmp_path, capsys, {}, "--exclude", "*.js")
+
+
+def test_a_scan_that_ran_out_of_time_blames_no_spelling(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    result = scan(tmp_path, ["tests"], seconds=1e-9)
+    assert result.problems and not result.unused_exclude
+
+
+@pytest.mark.parametrize("name, code, who", [
+    ("a.py", "try:\n    f()\nexcept OSError:\n    raise HTTPException(400, 'Not saved') from None\n", "screen"),
+    ("a.py", "try:\n    f()\nexcept OSError:\n    raise ValueError('Not saved') from None\n", "caller"),
+    ("A.java", "class A { void f() { try { g(); } catch (IOException e) { "
+               "throw new ResponseStatusException(HttpStatus.BAD_REQUEST, \"Not saved\"); } } }", "screen"),
+])
+def test_a_lost_cause_says_who_gets_the_new_error(name, code, who):
+    [lost] = [f for f in scan_source(name, code.encode()).findings if f.rule == "lost-cause"]
+    assert lost.goes_to == who
+
+
+def test_every_line_of_the_scanner_fits_a_narrow_terminal(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("error_message_scanner.colors.width", lambda: 60)
+    files = {f"{number}/{name}": code for number, (name, code) in enumerate(FOUND.values())}
+    (tmp_path / "link.py").symlink_to("0/a.py")
+    text = report(
+        tmp_path, capsys, {**files, **TREE, "x.rb": "x", "y.py": "x = (\n"}, "--exclude", "*.js", "--exclude", "tset",
+        "--language", "Python", "--language", "PHP",
+    )
+    assert "NOT FULLY CHECKED" in text and "NOTE: A name given" in text and "1 link " in text
+    # Something to copy, or a text of the code, is never cut.
+    wide = [line for line in text.split("\n") if len(line) > 60]
+    assert all(re.match(r" {8}\S|      • | +\d+ │ |    The message is ", line) for line in wide), wide
+
+
+def test_a_report_that_is_not_for_a_terminal_has_one_width(tmp_path):
+    (tmp_path / "a.py").write_text(FOUND["silent-catch"][1])
+    done = subprocess.run(
+        [sys.executable, "-m", "error_message_scanner", str(tmp_path)], capture_output=True, encoding="utf-8",
+        env={**os.environ, "COLUMNS": "70", "PYTHONUTF8": "1", "PYTHONPATH": os.pathsep.join(sys.path)},
+    )
+    assert max(map(len, done.stdout.split("\n"))) == 100
 
 
 def test_a_misspelled_exclude_is_said_with_a_baseline_and_never_controls_the_terminal(tmp_path, capsys):
@@ -385,5 +467,5 @@ def test_a_misspelled_exclude_is_said_with_a_baseline_and_never_controls_the_ter
     odd = "x\n::error::\x1b[31m"
     main([str(tmp_path), "--exclude", odd, "--write-baseline", str(tmp_path / "known.json")])
     said = capsys.readouterr().err
-    assert "left nothing out" in said and "\x1b" not in said and said.count("\n") == 1
+    assert "left nothing out" in said and "\x1b" not in said and said.count("\n") == 3
     assert "\x1b" not in report(tmp_path, capsys, {}, "--exclude", odd)

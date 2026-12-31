@@ -293,8 +293,8 @@ something failed, `trigger_error`, and the messages of validation constraints.
 | `catches`, `messages_not_judged` | How many places catch an error, and how many messages could not be judged. |
 | `not_checked` | The number of files in each language that is not read. |
 | `partly_read`, `problems` | Files that were read in part or not at all, and why. |
-| `folders_left_out`, `files_left_out`, `links_not_followed` | What was passed over. The files are those that `--exclude` left out. |
-| `exclude_not_used` | What was given with `--exclude` and matched nothing. |
+| `folders_left_out`, `links_not_followed` | What was passed over. |
+| `excluded` | What `--exclude` did: the `folders` and `files` it left out, how many of them are `not_named` because there were too many, and what was given and `not_used`, because it matched nothing. |
 
 A finding:
 

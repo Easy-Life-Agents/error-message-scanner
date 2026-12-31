@@ -66,6 +66,8 @@ MAX_LINKED = 100_000_000
 # The paths of all files listed, and what the report may use to name those not checked, in characters.
 MAX_LISTED = 100_000_000
 MAX_NAMED = 50_000_000
+# What it may use to name the files that `exclude` left out.
+MAX_EXCLUDED = 5_000_000
 TOO_MUCH = "the report was already too large to add more"
 TOO_MUCH_IN_FILE = "what was found in it is too large for a report"
 
@@ -119,14 +121,18 @@ class ScanResult:
     problems: list[str] = field(default_factory=list)
     skipped_folders: list[str] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
-    # Files of code that `exclude` left out, how many of the folders above it did, and what of it matched nothing.
-    excluded_files: list[str] = field(default_factory=list)
-    excluded_folders: int = 0
+    # How many of the folders above are always left out.
+    usual_folders: int = 0
+    # What `exclude` left out, by "folder" and "file": how many, and their names as long as there is room for them.
+    excluded: Counter = field(default_factory=Counter)
+    excluded_names: dict[str, list[str]] = field(default_factory=lambda: {"folder": [], "file": []})
+    # What of `exclude` matched nothing.
     unused_exclude: list[str] = field(default_factory=list)
 
     # How much room the names of what was not checked take, and how many did not fit.
     named: int = 0
     not_named: int = 0
+    excluded_named: int = 0
 
     def name(self, listed: list[str], text: str) -> None:
         """Adds a line to one of the lists above. Files with long names could fill the memory with them."""
@@ -135,6 +141,13 @@ class ScanResult:
             self.not_named += 1
         else:
             listed.append(text)
+
+    def leave_out(self, what: str, path: str) -> None:
+        """Counts a folder or file that `exclude` left out. That was asked for, so no name of it has to be there."""
+        self.excluded[what] += 1
+        self.excluded_named += len(json.dumps(path))
+        if self.excluded_named <= MAX_EXCLUDED:
+            self.excluded_names[what].append(path)
 
     def skip(self, language: str, path: str) -> None:
         self.unchecked[language] += 1
@@ -402,6 +415,16 @@ def _is_drupal_core(folder: Path) -> bool:
         return False
 
 
+def _is_below(pattern: str, folder: str) -> bool:
+    """True when the pattern is for something inside this folder, as `vendor/old` and `*/vendor/*` are for `vendor`."""
+    parts = pattern.split("/")
+    above = ["/".join(parts[:end]) for end in range(1, len(parts))]
+    # Stars alone say nothing about this folder.
+    return any(
+        fnmatch.fnmatch(name, start) for start in above if start.strip("*/") for name in (folder, f"/{folder}")
+    )
+
+
 def _is_java_package(root: Path, folder: Path, name: str) -> bool:
     """True below `src/main/java`, where a folder named `build` is a package and not a build's output."""
     if name not in PACKAGE_NAMES:
@@ -433,7 +456,7 @@ def scan(
     seconds = MAX_SCAN_SECONDS if seconds is None else seconds
     until = time.monotonic() + seconds if seconds else None
     work: list[Job] = []
-    exclude = exclude or []
+    exclude = [pattern for pattern in exclude or [] if pattern]
     used: set[str] = set()
 
     def left_out(shown: str) -> bool:
@@ -448,13 +471,9 @@ def scan(
         used.update(matched)
         return bool(matched)
 
-    def leave_out(file: Path, shown: str) -> None:
-        try:
-            code = language_of(file, links=False) is not None
-        except OSError:  # error-scan: ok it is left out in any case, and its name says enough
-            code = file.suffix.lower() in BY_EXTENSION and not file.is_symlink()
-        if code:
-            result.name(result.excluded_files, shown)
+    def not_opened(shown: str) -> None:
+        """What is meant for something inside a folder that is not opened is no mistake."""
+        used.update(p for p in exclude if _is_below(p, shown))
 
     def cannot_open(error: OSError) -> None:
         folder = Path(error.filename)
@@ -504,15 +523,19 @@ def scan(
                 core = name == "core" and _is_drupal_core(here / name)
                 asked = left_out(shown)
                 if (here / name).is_symlink():
+                    not_opened(shown)
                     result.name(result.links, shown)
                 elif (
                     name.startswith(".")
                     or (name in SKIPPED_FOLDERS and not _is_java_package(top, here, name))
                     or core
                 ):
+                    not_opened(shown)
+                    result.usual_folders += 1
                     result.name(result.skipped_folders, shown)
                 elif asked:
-                    result.excluded_folders += 1
+                    not_opened(shown)
+                    result.leave_out("folder", shown)
                     result.name(result.skipped_folders, shown)
                 else:
                     kept.append(name)
@@ -522,7 +545,7 @@ def scan(
                 shown = shown_name(full.relative_to(top).as_posix())
                 suffix = full.suffix.lower()
                 if left_out(shown):
-                    leave_out(full, shown)
+                    result.leave_out("file", shown)
                     continue
                 try:
                     kind = os.lstat(full).st_mode
@@ -538,7 +561,8 @@ def scan(
                     continue
                 take(full, shown, here in drupal_roots)
 
-    result.unused_exclude = [p for p in dict.fromkeys(exclude) if p not in used]
+    if not root.is_file():
+        result.unused_exclude = [p for p in dict.fromkeys(exclude) if p not in used]
     if any(job[2] for job in work):
         result.frameworks.append("Drupal")
     workers = jobs or min(4, os.cpu_count() or 1)

@@ -55,7 +55,8 @@ above works in both.
         Who gets it: nobody, as far as this scanner can see.
 
         How to fix it, one of these:
-          • Write the error in the log, for example: Could not load the invoice {$invoice_id}: {$e->getMessage()}.
+          • Write the error in the log, for example:
+            Could not load the invoice {$invoice_id}: {$e->getMessage()}.
           • Do not catch it here, or raise it again, so that the code that called this can deal with it.
           • If this is on purpose, say why in a comment here: // error-scan: ok <your reason>
         Each { } stands for a value that your code puts in.
