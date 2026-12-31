@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Container, Iterator
+from collections.abc import Container, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
@@ -17,11 +17,17 @@ MAX_LINKS = 20_000
 MAX_LINKED_IN_FILE = 2_000_000
 # Files looked through for a name that one file brings in for another.
 MAX_HANDED_ON = 20
+# Files whose names one file may hand on as a whole. Real ones do so for some twenty.
+MAX_STARS = 100
+# The steps taken to see whether one file is worth reading again. Real files need a small part of it.
+MAX_WORK = 400_000
+# What a text takes beside its characters.
+TEXT_SIZE = 200
 # What stands before the place of a function that is written inside another one.
 INSIDE = "@"
 # What joins the words of a namespace, in the languages where a file says its own.
 SIGNS = {"namespace": "\\", "package": "."}
-OUTER_CLASSES = re.compile(r"(?:\.[A-Z]\w*)+$")
+CLASS_WORD = re.compile(r"[A-Z]\w*")
 # A short name for the folder with the code, such as `@/lib/errors`.
 ALIAS = re.compile(r"^(?:[@~#]/|\$(?=lib/))")
 SCRIPT_END = re.compile(r"\.(?:[mc]?[jt]sx?|svelte)$")
@@ -41,6 +47,14 @@ class Written:
     # True where a comment beside it gives a reason.
     accepted: bool = False
 
+    @property
+    def size(self) -> int:
+        return TEXT_SIZE + len(self.text) + len(self.literal) + sum(TEXT_SIZE + len(value) for value in self.values)
+
+
+class TooMuchWork(Exception):  # noqa: N818 - it ends the search and is no error
+    """A file made to keep the search busy."""
+
 
 @dataclass(frozen=True)
 class PassedOn:
@@ -55,6 +69,8 @@ class PassedOn:
     keyword: str
     goes_to: str
     has_cause: bool
+    # True when only one of the functions that may be meant hands it on.
+    unsure: bool = False
 
     def rule(self) -> CallRule:
         return CallRule(
@@ -65,8 +81,25 @@ class PassedOn:
 
 # The file, the class, the name and the number of parameters of a function.
 Key = tuple[str, str, str, int | None]
-# The files that define each name.
-Table = dict[str, dict[str, None]]
+
+
+class Table:
+    """The files that define each name."""
+
+    def __init__(self) -> None:
+        self._files: dict[str, dict[str, None]] = defaultdict(dict)
+        # The same by the namespace or package they are in.
+        self._within: dict[tuple[str, str], dict[str, None]] = defaultdict(dict)
+
+    def add(self, name: str, module: str, path: str) -> None:
+        self._files[name][path] = None
+        self._within[module, name][path] = None
+
+    def files(self, name: str) -> Container[str]:
+        return self._files.get(name, ())
+
+    def within(self, module: str, name: str) -> list[str]:
+        return list(self._within.get((module, name), ()))
 
 
 @dataclass
@@ -98,6 +131,7 @@ class Links:
         """Counts one more record. False when there is no room for it."""
         length = sum(map(len, names))
         entries = sum(map(len, (self.functions, self.classes, self.texts, self.imports, self.calls, self.asked)))
+        entries += len(self.stars)
         if entries >= MAX_LINKS or self.size + length > MAX_LINKED_IN_FILE:
             return False
         self.size += length + 50
@@ -119,17 +153,19 @@ class Known:
         self.finds_by, self._above = finds_by, above
         self._files: dict[str, Links] = {}
         # The files that define a name, for each kind of name.
-        self._classes: dict[str, dict[str, None]] = defaultdict(dict)
-        self._functions: dict[str, dict[str, None]] = defaultdict(dict)
-        self._constants: dict[str, dict[str, None]] = defaultdict(dict)
+        self._classes, self._functions, self._constants = Table(), Table(), Table()
         # The files by their path without an extension, and those paths by their last word.
         self._by_path: dict[str, list[str]] = defaultdict(list)
         self._by_word: dict[str, list[str]] = defaultdict(list)
-        self._found: dict[tuple[str, str], str | None] = {}
+        self._found: dict[tuple[str, str], tuple[str, ...]] = {}
         self._passed_on: dict[Key, PassedOn | None] = {}
         # The names of the functions that pass a text on, and those that a file gives to something it brings in.
         self._names: set[str] = set()
         self._renamed: set[str] = set()
+        # The steps left for one file, where they are counted.
+        self._left: int | None = None
+        # The places that the last name looked up can mean, when there is more than one.
+        self._either: list[tuple[str, str]] = []
 
     @property
     def names(self) -> frozenset[str]:
@@ -138,18 +174,15 @@ class Known:
     def add(self, path: str, links: Links) -> None:
         self._files[path] = links
         for name in links.classes:
-            self._classes[name][path] = None
+            self._classes.add(name, links.module, path)
         for owner, name, _ in links.functions:
             if not owner:
-                self._functions[name][path] = None
+                self._functions.add(name, links.module, path)
         for owner, name in links.texts:
             if not owner:
-                self._constants[name][path] = None
+                self._constants.add(name, links.module, path)
         self._renamed.update(name for name, (_, original) in links.imports.items() if name != original)
-        short = without_extension(path)
-        if short.rpartition("/")[2] in ("index", "__init__"):
-            # A package or a folder is named, and not this file.
-            short = short.rpartition("/")[0]
+        short = module_path(path)
         self._by_path[short].append(path)
         self._by_word[short.rpartition("/")[2]].append(short)
         self._found.clear()
@@ -177,12 +210,19 @@ class Known:
 
     # Where a name comes from.
 
+    def _spend(self, steps: int = 1) -> None:
+        if self._left is not None:
+            self._left -= steps
+            if self._left < 0:
+                raise TooMuchWork
+
     def _imports(self, path: str) -> dict[str, tuple[str, str]]:
         return self._files[path].imports if path in self._files else {}
 
     def _find(self, table: Table, name: str, path: str) -> tuple[str, str] | None:
         """The file that defines a name used in `path`, and its name there."""
-        if path in table.get(name, ()):
+        self._spend()
+        if path in table.files(name):
             return path, name
         if self.finds_by in SIGNS:
             return self._in_namespace(table, name, path)
@@ -210,61 +250,91 @@ class Known:
         else:
             full, plain = f"{links.module}{sign}{name}", not rest
         module, _, last = full.rpartition(sign)
-        found = self._said(table, last, module)
+        found = table.within(module, last)
         if not found and plain and self.finds_by == "namespace" and table is not self._classes:
             # PHP takes a function or a constant without a namespace when the file's own has none.
-            found = self._said(table, last, "")
+            found = table.within("", last)
         if not found and self.finds_by == "package":
             # A class inside another one.
-            found = self._said(table, last, OUTER_CLASSES.sub("", module))
-        return (found[0], last) if len(found) == 1 else None
+            found = table.within(without_classes(module), last)
+        return self._one(found, last)
 
-    def _said(self, table: Table, name: str, module: str) -> list[str]:
-        return [path for path in table.get(name, ()) if self._files[path].module == module]
+    def _one(self, found: Sequence[str], name: str) -> tuple[str, str] | None:
+        """The only file found. With more than one, nobody can say here which is meant."""
+        if len(found) > 1:
+            self._either = [(path, name) for path in found[:MAX_HANDED_ON]]
+        return (found[0], name) if len(found) == 1 else None
 
     def _handed_on(self, table: Table, name: str, module: str, path: str) -> tuple[str, str] | None:
         """The file that defines `name` of `module`, also when `module` brings it in from another."""
-        waiting, seen = [(name, module, path)], 0
+        waiting, seen, been = [(name, module, path)], 0, set()
         while waiting and seen < MAX_HANDED_ON:
             name, module, path = waiting.pop(0)
             seen += 1
-            home = self._file_of(module, path)
-            if home is None:
+            self._spend()
+            files = self._files_of(module, path)
+            if len(files) != 1:
+                self._one([file for file in files if file in table.files(name)], name)
                 continue
-            if home in table.get(name, ()):
+            [home] = files
+            if (home, name) in been:
+                continue
+            been.add((home, name))
+            if home in table.files(name):
                 return home, name
             links = self._files[home]
             if name in links.imports:
                 module, original = links.imports[name]
                 waiting.append((original if original != "default" else name, module, home))
             else:
+                self._spend(len(links.stars))
                 waiting += [(name, star, home) for star in links.stars]
         return None
 
-    def _file_of(self, module: str, path: str) -> str | None:
-        """The one file that is `module` for the code in `path`."""
-        key = module, path if module.startswith(".") else ""
+    def _files_of(self, module: str, path: str) -> tuple[str, ...]:
+        """The files that can be `module` for the code in `path`."""
+        beside = module.startswith(".")
+        key = module, path if beside else ""
         if key not in self._found:
-            self._found[key] = self._look_for(module, path)
+            self._found[key] = tuple(self._look_for(module, path))
+        found = self._found[key]
+        if len(found) < 2 or beside:
+            return found
+        key = module, "/" + path.rpartition("/")[0]
+        if key not in self._found:
+            self._found[key] = self._nearest(found, module, path)
         return self._found[key]
 
-    def _look_for(self, module: str, path: str) -> str | None:
+    def _words_of(self, module: str) -> str:
+        """The end of the path that a module has."""
+        if self.finds_by == "module":
+            return ALIAS.sub("", SCRIPT_END.sub("", module))
+        return module.replace(".", "/")
+
+    def _nearest(self, files: tuple[str, ...], module: str, path: str) -> tuple[str, ...]:
+        """Of files that end alike, those below the same folder as the code that names them, the nearest first."""
+        self._spend(len(files))
+        length, here = len(self._words_of(module)) + 1, f"/{self._above}/{path}"
+        roots = {file: f"/{self._above}/{module_path(file)}"[:-length] for file in files}
+        around = [len(root) for root in roots.values() if here.startswith(f"{root}/")]
+        return tuple(
+            file for file, root in roots.items() if len(root) == max(around) and here.startswith(f"{root}/")
+        ) if around else files
+
+    def _look_for(self, module: str, path: str) -> list[str]:
         if module.startswith("."):
             beside = beside_file(module, path)
-            found = self._by_path.get(beside, []) if beside is not None else []
-        else:
-            if self.finds_by == "module":
-                words = ALIAS.sub("", SCRIPT_END.sub("", module))
-                if words == module and (module.startswith("@") or "/" not in module):
-                    # A package, and not a file of this code.
-                    return None
-            else:
-                words = module.replace(".", "/")
-            found = [
-                file for short in dict.fromkeys(self._by_word.get(words.rpartition("/")[2], ()))
-                if f"/{self._above}/{short}".endswith(f"/{words}") for file in self._by_path[short]
-            ]
-        return found[0] if len(found) == 1 else None
+            return self._by_path.get(beside, []) if beside is not None else []
+        words = self._words_of(module)
+        if self.finds_by == "module" and words == module and (module.startswith("@") or "/" not in module):
+            # A package, and not a file of this code.
+            return []
+        alike = self._by_word.get(words.rpartition("/")[2], ())
+        self._spend(len(alike))
+        return [
+            file for short in dict.fromkeys(alike)
+            if f"/{self._above}/{short}".endswith(f"/{words}") for file in self._by_path[short]
+        ]
 
     def _module(self, name: str, path: str) -> str:
         """The module that `name` stands for in `path`, as in `import errors` or `from app import errors`."""
@@ -328,11 +398,40 @@ class Known:
 
     def function(self, path: str, owner: str, name: str, arity: int | None) -> PassedOn | None:
         """What the function called hands on, or None."""
+        self._either = []
         key = self._key(path, owner, name, arity)
-        return self._passed_on.get(key) if key is not None else None
+        if key is not None or not self._either:
+            return self._passed_on.get(key) if key is not None else None
+        # Each of them may be the one called.
+        last = re.split(r"[.\\]", owner)[-1]
+        found = [
+            self._passed_on.get((home, "", known, arity)) or self._passed_on.get((home, last, name, arity))
+            for home, known in self._either
+        ]
+        sure = [one for one in found if one is not None]
+        if not sure:
+            return None
+        both = sure[0]
+        for one in sure[1:]:
+            both = self._both(both, one)
+            if both is None:
+                return replace(sure[0], unsure=True)
+        return replace(both, unsure=len(sure) < len(found))
+
+    def _may_report(self, path: str, owner: str, name: str, arity: int | None) -> bool:
+        """True for a call to a function that hands its text on, or that did when the file was read before."""
+        self._either = []
+        key = self._key(path, owner, name, arity)
+        return key in self._passed_on if key is not None else self.unsure
+
+    @property
+    def unsure(self) -> bool:
+        """True when the name looked up last is defined in more than one file."""
+        return bool(self._either)
 
     def texts(self, path: str, owner: str, name: str) -> tuple[tuple[Written, ...], bool] | None:
         """The texts a constant or a property can hold, and whether those are all. None when it is not known."""
+        self._either = []
         if not owner:
             home = self._find(self._constants, name, path)
             return self._at(home[0], "", home[1], path) if home is not None else None
@@ -348,16 +447,23 @@ class Known:
         return tuple(replace(text, path="" if home == path else home) for text in found), whole
 
     def helps(self, path: str, links: Links, changed: set[str], first: bool) -> bool:
-        """True when reading a file again gives more, now that the others are known."""
-        return any(
-            self.may_pass(name, path, changed) and self._key(path, owner, name, n) in self._passed_on
-            for owner, name, n in links.calls
-        ) or (
-            first and (
-                any(self.texts(path, owner, name) is not None for owner, name in links.asked)
-                or any(self.error(path, name) is not None for name in links.raised)
+        """True when reading a file again gives more, now that the others are known.
+
+        Raises `TooMuchWork` for a file made to keep this busy.
+        """
+        self._left = MAX_WORK
+        try:
+            return any(
+                self.may_pass(name, path, changed) and self._may_report(path, owner, name, n)
+                for owner, name, n in links.calls
+            ) or (
+                first and (
+                    any(self.texts(path, owner, name) is not None or self.unsure for owner, name in links.asked)
+                    or any(self.error(path, name) is not None for name in links.raised)
+                )
             )
-        )
+        finally:
+            self._left = None
 
     def error(self, path: str, name: str) -> tuple[str, int] | None:
         """Where a class of errors writes its own text."""
@@ -371,6 +477,21 @@ class Known:
 def without_extension(path: str) -> str:
     short = SCRIPT_END.sub("", path)
     return short if short != path else path.rpartition(".")[0] or path
+
+
+def module_path(path: str) -> str:
+    """The path that names a file: without its extension, and that of the folder for an `index` or `__init__`."""
+    short = without_extension(path)
+    folder, _, last = short.rpartition("/")
+    return folder if last in ("index", "__init__") else short
+
+
+def without_classes(module: str) -> str:
+    """`app.errors.Texts.Inner` without the classes at its end."""
+    words = module.split(".")
+    while len(words) > 1 and CLASS_WORD.fullmatch(words[-1]):
+        words.pop()
+    return ".".join(words)
 
 
 def beside_file(module: str, path: str) -> str | None:

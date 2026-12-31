@@ -20,6 +20,7 @@ from .scoring import (
     PLUMBING,
     POINTS,
     PRIVATE,
+    PRIVATE_WORDS,
     REASON,
     error_names,
     missing_from,
@@ -53,10 +54,21 @@ OWN_PARTS = frozenset(
 )
 # A value is named only when its last word says that it is short and can be read.
 READABLE = frozenset(
-    """alias bundle code count date delta directory domain filename filepath folder hostname id ids ip key label
+    """alias bundle count date delta directory domain filename filepath folder hostname id ids ip label
     langcode line method mode name nid number path pid port position property scheme size sku slug status tid
-    title uid uri url uuid version vid weight""".split()
+    title uid uuid version vid weight""".split()
 )
+# These can hold a password or a key as well, so the word before has to say that they do not.
+READABLE_AFTER = {
+    "code": frozenset("country currency error exit http lang language product response state status".split()),
+    "key": frozenset("array cache column config field module page plugin setting sort state translation".split()),
+    "uri": frozenset(("icon", "image", "page")),
+    "url": frozenset(("icon", "image", "page")),
+}
+# The name of a variable, and not an expression that only stands where one belongs.
+NAME = re.compile(r"\$?[^\W\d]\w*")
+# What would be code, or would look like a value, when the message is put into a program.
+CODE_IN_TEXT = re.compile(r"[`\\]|\$\{|\{(?![\w.:]*\})")
 # Words in a value's name that do not tell what it is of.
 COMMON = frozenset(
     "class code default id ids key machine mode name new nid number old path title tid uid uri url vid".split()
@@ -147,7 +159,8 @@ def _readable(name: str, goes_to: str) -> bool:
     if words[-1] == "ip":
         # An address of a visitor is private. One that a person just typed is shown to that person only.
         return goes_to == SCREEN
-    return words[-1] in READABLE and not PRIVATE.search(name)
+    known = words[-1] in READABLE or words[-2:-1] and words[-2] in READABLE_AFTER.get(words[-1], ())
+    return bool(known) and not PRIVATE.search(name) and PRIVATE_WORDS.isdisjoint(words)
 
 
 def _absent(name: str, condition: str) -> bool:
@@ -187,7 +200,12 @@ def _label(name: str) -> str:
 def _cause(handler: Handler | None, language: str) -> str:
     if handler is None or not handler.error_names:
         return ""
-    names = sorted((n[:MAX_NAME] for n in handler.error_names), key=lambda n: (not CAUGHT.fullmatch(n), n))
+    names = sorted(
+        (n for n in handler.error_names if len(n) <= MAX_NAME and NAME.fullmatch(n)),
+        key=lambda n: (not CAUGHT.fullmatch(n), n),
+    )
+    if not names:
+        return ""
     return "{" + names[0] + (ITS_TEXT.get(language, ".message") if CAUGHT.fullmatch(names[0]) else "") + "}"
 
 
@@ -263,6 +281,8 @@ def better_message(report: Report, language: str) -> str:
     values = report.message.values if report.message else []
     original = " ".join(report.message.text.split()) if report.message else ""
     if len(original) > MAX_TEXT or re.search(r"</?[a-zA-Z]", original):
+        return ""
+    if report.message and CODE_IN_TEXT.search(report.message.literal[:MAX_JUDGED]):
         return ""
     if any(SPOKEN.search(value) for value in values):
         # The words are inside another call, and a message without them would say less.

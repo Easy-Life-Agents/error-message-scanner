@@ -6,7 +6,7 @@ import hashlib
 from collections import Counter
 from collections.abc import Sequence
 
-from .languages.follow import GIVEN_BY_CALLER, JUDGED_THERE, WRITTEN_BY_CLASS
+from .languages.follow import GIVEN_BY_CALLER, JUDGED_THERE, TWO_PLACES, WRITTEN_BY_CLASS
 from .model import GOOD, NOT_JUDGED, PROBLEM, FileFacts, Finding, Function, Handler, MessageEntry, Report
 from .scoring import POINTS, can_judge, missing_points, shows_raw_error
 from .suggested import better_message, message_for_catch
@@ -105,7 +105,8 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
         if not report.listed:
             continue
         about = [f for f in (finding, lost) if f is not None]
-        text = report.message.text.strip()[:MAX_SHOWN] if report.message and reason not in NOT_READ else ""
+        unread = reason in NOT_READ or (reason == TWO_PLACES and report.message and not report.message.literal.strip())
+        text = report.message.text.strip()[:MAX_SHOWN] if report.message and not unread else ""
         entry = MessageEntry(
             text=text or None, source=report.source, language=language, path=path, line=report.line,
             function=report.function.name if report.function else "", call=report.call, level=report.level,
@@ -127,7 +128,7 @@ def _judge(
 ) -> tuple[Finding | None, str | None, int | None, list[str]]:
     """The finding about a report, or why there is none to give, with its score and what it lacks."""
     where = (report.line, report.source, report.function)
-    if report.reason in (JUDGED_THERE, WRITTEN_BY_CLASS):
+    if report.reason in (JUDGED_THERE, TWO_PLACES, WRITTEN_BY_CLASS):
         return None, report.reason, None, []
     if report.message is None and report.call.startswith("exit "):
         finding = add(

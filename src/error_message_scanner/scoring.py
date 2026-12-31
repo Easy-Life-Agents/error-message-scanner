@@ -46,6 +46,11 @@ PRIVATE = re.compile(
     r"e?mail|phone|address|birth|dob|account|routing|card|balance|salary|user_?name",
     re.IGNORECASE,
 )
+# The same for words that are also a part of others, such as `pin` in `mapping` and `tax` in `syntax`.
+PRIVATE_WORDS = frozenset(
+    "bic cvc cvv dsn encrypted encryption health iban insurance licence license medical national otp passport patient "
+    "pin reset signature signed signing swift tax visa webhook".split()
+)
 PLUMBING = re.compile(
     r"^\$?(self|cls|this|request|response|form|form_?state|db|conn(ection)?|cursor|args|kwargs|logger|"
     r"context|ctx|req|res|next|event|evt|props|state|resolve|reject|model|config|settings|options|callback|container)$",

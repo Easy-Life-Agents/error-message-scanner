@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from tree_sitter import Node
 
-from ..linked import Known, PassedOn, Written
+from ..linked import MAX_LINKED_IN_FILE, Known, PassedOn, Written
 from ..model import MAX_NAME, FileFacts, Function, Handler, Message, Report
 from ..rules import CallRule, Rules
 
@@ -23,16 +23,21 @@ if TYPE_CHECKING:
 GIVEN_BY_CALLER = "Its text is given by the code that calls this function."
 WRITTEN_BY_CLASS = "Its text is written in the class of this error."
 JUDGED_THERE = "Its text is judged where it is written."
+TWO_PLACES = "Two files define this name, and the code does not say which one is meant."
 
 # Names followed one after the other, and the texts kept for one message.
 MAX_STEPS_DEEP = 6
 MAX_TEXTS = 20
+# The values kept for a text that other files can use.
+MAX_VALUES = 5
 MAX_TEXT = 2000
 # The nodes looked at for one file. Real files need a small part of it.
 MAX_LOOKS = 1_000_000
 MAX_CANDIDATES = 5
 # A code or the name of a translated text, such as `errors.save_failed`, and not the text.
-KEY = re.compile(r"\w+(?:[._:/-]+\w+)+|[A-Z0-9_]+")
+KEY = re.compile(r"\w[\w.:/-]*\w")
+KEY_SIGN = re.compile(r"[._:/-]")
+CAPITALS = re.compile(r"[A-Z0-9_]+")
 MESSAGE_NAME = re.compile(r"(?i)msg|message|text|reason|detail|description|error")
 CODE_NAME = re.compile(r"(?i)(status|code|id|errno|type|kind|key|name|field|path|url|value)$")
 
@@ -144,15 +149,25 @@ class Found:
     # False when it can also hold something that is not known.
     whole: bool = True
     parameters: list[tuple[int, str]] = field(default_factory=list)
+    # True when a name in it is defined in two files.
+    unsure: bool = False
 
     def add(self, other: Found) -> None:
         self.texts += [text for text in other.texts if text not in self.texts][: MAX_TEXTS - len(self.texts)]
         self.whole = self.whole and other.whole
+        self.unsure = self.unsure or other.unsure
         self.parameters += [p for p in other.parameters if p not in self.parameters]
 
 
 def unknown() -> Found:
     return Found(whole=False)
+
+
+def is_key(text: str) -> bool:
+    """True for a code or the name of a translated text."""
+    if CAPITALS.fullmatch(text):
+        return True
+    return bool(KEY.fullmatch(text)) and KEY_SIGN.search(text, 1, len(text) - 1) is not None
 
 
 def text_of(node: Node | None) -> str:
@@ -178,6 +193,7 @@ class Follower:
         # What a function's own copies of variables from outside it hold at first.
         self.copied: dict[tuple[int, str], list[Set]] = defaultdict(list)
         self.known = rules.known
+        self.endings: dict[int, str] = {}
 
     def look(self, count: int = 1) -> None:
         self.looks += count
@@ -254,7 +270,7 @@ class Follower:
         self.pack.fill_message(node, message, self.rules)
         literal = message.literal.strip()
         if literal:
-            if KEY.fullmatch(literal):
+            if is_key(literal):
                 return unknown()
             line = node.start_point[0] + 1
             values = tuple(value[:MAX_NAME] for value in message.values[:MAX_TEXTS])
@@ -290,7 +306,7 @@ class Follower:
         if found is None:
             if of is not None and len(name) <= MAX_NAME and self.links.has_room(of, name):
                 self.links.asked.add((of, name))
-            return unknown()
+            return Found(whole=False, unsure=of is not None and self.known is not None and self.known.unsure)
         return found
 
     def _member(self, owner: str, name: str) -> Found | None:
@@ -407,16 +423,26 @@ class Follower:
                 return True
         return False
 
-    @staticmethod
-    def _is_caught(between: list[Node]) -> bool:
+    def _parts(self, node: Node) -> list[Node]:
+        """What stands in a node. A block can hold very much, and each part of it counts."""
+        self.look(node.named_child_count)
+        return node.named_children
+
+    def _is_caught(self, between: list[Node]) -> bool:
         """True inside a `try` with a catch: an error there goes on after it, whatever its last line does."""
         return any(
-            outer.type in TRIES and inner.type in PLAIN_BLOCKS and any(c.type in CATCHES for c in outer.named_children)
+            outer.type in TRIES and inner.type in PLAIN_BLOCKS and any(c.type in CATCHES for c in self._parts(outer))
             for inner, outer in zip(between, between[1:], strict=False)
         )
 
     def _ending(self, block: Node) -> str:
         """The kind of statement a block ends with when that leaves the code after it, or an empty text."""
+        self.look()
+        if block.id not in self.endings:
+            self.endings[block.id] = self._find_ending(block)
+        return self.endings[block.id]
+
+    def _find_ending(self, block: Node) -> str:
         for _ in range(MAX_BLOCKS):
             self.look()
             if block.type in ENDS_CASE:
@@ -424,7 +450,7 @@ class Follower:
                 return "" if block.type in JUMPS and block.named_child_count else block.type
             if block.type not in BLOCKS and block.type not in ("else_clause", "expression_statement"):
                 return ""
-            last = next((c for c in reversed(block.named_children) if c.type not in self.pack.comment_types), None)
+            last = next((c for c in reversed(self._parts(block)) if c.type not in self.pack.comment_types), None)
             if last is None:
                 return ""
             block = last
@@ -460,7 +486,7 @@ class Follower:
             or any(self._sets_always(one, branch) for one in sets)
             or (
                 depth < MAX_STEPS_DEEP and branch.type in PLAIN_BLOCKS
-                and any(c.type == "if_statement" and self._settles(c, sets, depth + 1) for c in branch.named_children)
+                and any(c.type == "if_statement" and self._settles(c, sets, depth + 1) for c in self._parts(branch))
             )
             for branch in branches
         )
@@ -505,11 +531,16 @@ class Follower:
             found = Found()
             for one in sets if owner else self._last_sets(sets):
                 found.add(unknown() if one.value is None else self.texts(one.value, one.above, one.node))
-            self.links.size += sum(len(text.text) for text in found.texts)
+            # A few values say as much as all of them: that there is one.
+            kept = [replace(text, values=text.values[:MAX_VALUES]) for text in found.texts]
+            size = sum(text.size for text in kept)
+            if self.links.size + size > MAX_LINKED_IN_FILE:
+                continue
+            self.links.size += size
             judged = (owner, name) in self.facts.judged
             accepted = self.facts.accepted
             texts[owner, name] = (
-                tuple(replace(t, judged=judged, accepted=t.line in accepted) for t in found.texts),
+                tuple(replace(t, judged=judged, accepted=t.line in accepted) for t in kept),
                 found.whole and not found.parameters,
             )
         self.links.asked.clear()
@@ -554,7 +585,9 @@ class Follower:
             if found.texts:
                 return found
             if found.parameters and not best.parameters:
+                found.unsure = found.unsure or best.unsure
                 best = found
+            best.unsure = best.unsure or found.unsure
         return None if of_error else best
 
     @staticmethod
@@ -591,6 +624,8 @@ class Follower:
                 report.reason = GIVEN_BY_CALLER
             elif not found.texts:
                 self._note_class(report)
+                if report.reason is None and found.unsure:
+                    report.reason = TWO_PLACES
         elif found.parameters and not held.dropped:
             reports.append(replace(report, reason=GIVEN_BY_CALLER))
         if held.dropped:

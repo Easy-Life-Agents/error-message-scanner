@@ -8,10 +8,10 @@ from dataclasses import dataclass, replace
 
 from tree_sitter import Language, Node, Parser
 
-from ..linked import INSIDE
+from ..linked import INSIDE, MAX_STARS
 from ..model import CALLER, CONSOLE, LOG, MAX_NAME, SCREEN, FileFacts, Function, Handler, Message, Report, Suppression
 from ..rules import CallRule, Rules
-from .follow import Follower, Held, Names, class_name, text_of
+from .follow import TWO_PLACES, Follower, Held, Names, class_name, text_of
 
 ACCEPT = re.compile(r"error-scan:\s*ok\b[\s:-]*(.*)", re.IGNORECASE)
 
@@ -20,6 +20,8 @@ MAX_DEPTH = 100
 # A comment starting further right than this stands beside code.
 MAX_INDENT = 500
 MAX_RECEIVER = 1000
+# The name of a module that another one is asked for.
+MAX_MODULE = 500
 # How far around a report its tests are looked for, how many are kept, and how long one may be.
 MAX_STEPS = 60
 MAX_TESTS = 3
@@ -400,13 +402,17 @@ class State:
 
     def imported(self, name: str, module: str, original: str) -> None:
         links = self.facts.links
+        # One with a name that no real module has comes from a place that is not known.
+        module, original = (one if len(one) <= MAX_MODULE else "?" for one in (module, original))
         if len(name) <= MAX_NAME and links.has_room(name, module, original):
             links.imports[name] = module, original
 
     def hands_on_all(self, module: str) -> None:
         """Notes that this file gives everything of `module` to those that use it."""
-        if module and self.facts.links.has_room(module):
-            self.facts.links.stars.append(module)
+        links = self.facts.links
+        if 0 < len(module) <= MAX_MODULE and len(links.stars) < MAX_STARS and module not in links.stars:
+            if links.has_room(module):
+                links.stars.append(module)
 
     def follow_call(self, node: Node, receiver: str, name: str, arguments: Arguments) -> None:
         """Reports a call to a function that hands its text on as a message."""
@@ -442,7 +448,15 @@ class State:
         rule = found.rule()
         if arguments.pick(rule) is not None:
             call = f"{receiver}{self.pack.joined_by}{name}" if receiver else name
+            reports, held = len(self.facts.reports), len(self.facts.held)
             self.report(node, call, rule, arguments, False, passes=True)
+            if found.unsure:
+                # It is listed, and nothing else follows from it.
+                del self.facts.held[held:]
+                for report in self.facts.reports[reports:]:
+                    report.reason = TWO_PLACES
+                    for handler in self.handler.chain() if self.handler is not None else ():
+                        handler.reports = [one for one in handler.reports if one is not report]
 
     def _function_home(self, name: str) -> str | None:
         """Where the function called `name` here is written: empty for one of a file, None for a mere variable."""

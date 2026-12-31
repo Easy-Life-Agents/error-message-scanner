@@ -163,6 +163,8 @@ Put the reason beside the code, or on the line above it. A reason is required.
 
     except OSError:  # error-scan: ok the cache is optional
 
+A reason beside a text that is kept in a constant holds wherever that constant is used, also in other files.
+
 In HTML, Twig and Svelte it can be an HTML comment: `<!-- error-scan: ok fixed text -->`.
 
 ### Start with an old code base
@@ -207,6 +209,8 @@ The code is only read, but it can be written to slow a scan down or to fool whoe
 - A file larger than 2 MB is not read. One that takes more than 20 seconds of processor time, or that crashes its
   parser, is given up. Each is named as not checked, and the other files are still read.
 - A whole scan stops after 30 minutes and names the files it did not reach. `--time-limit` changes that, in seconds.
+- A text is followed through at most 50 functions, and the search between files has a limit for each file. The report
+  says when one of these was reached.
 - What one file and one whole scan can add to a report is limited, and the report says when that happens.
 - A baseline is not written through a link in the folder scanned, or in the Git repository that folder is part of.
 - The JSON holds pieces of the source as they are, which can include a password written in the code, or HTML. Escape
@@ -273,7 +277,7 @@ A finding:
 | `rule`, `severity` | The rule, and `high`, `medium` or `low`. |
 | `path`, `line`, `function`, `source` | Where it is, and the code itself. |
 | `problem`, `suggestion` | What is wrong, and what to do. |
-| `suggested_message` | A better message as a whole, or empty. |
+| `suggested_message` | A better message as a whole, or empty. `{name}` stands for a value. It is text to read and not code: a program that writes it into a file has to put the values in, and escape the rest, in the way of that language. |
 | `score`, `missing` | How many of the four parts the message has, and which it lacks. |
 | `goes_to` | Who gets the message: `screen`, `log`, `console` or `caller`. |
 | `written_path`, `written_line` | Where the text is written, when that is not on this line. |

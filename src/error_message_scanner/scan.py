@@ -20,7 +20,7 @@ from pathlib import Path
 from .files import first_bytes, itself, read_file, shown_name, walk
 from .findings import find
 from .languages import BY_EXTENSION, PACKS
-from .linked import Known, Links, PassedOn
+from .linked import Known, Links, PassedOn, TooMuchWork
 from .model import NOT_JUDGED, Finding, MessageEntry
 from .rules import load_rules
 from .workers import NOT_REACHED, TOO_SLOW, run
@@ -59,6 +59,8 @@ MAX_SCAN_SECONDS = 1800
 MAX_FOUND_IN_FILE = 20_000_000
 MAX_FOUND = 100_000_000
 MAX_MANIFEST = 1_000_000
+# How often a file is read again. A text is handed on from function to function a few times in real code.
+MAX_ROUNDS = 50
 # What all files may define for each other, in characters.
 MAX_LINKED = 100_000_000
 # The paths of all files listed, and what the report may use to name those not checked, in characters.
@@ -93,6 +95,8 @@ class FileResult:
     problem: str = ""
     # The size of what it adds to a report.
     size: int = 0
+    # The processor time it took, for all the times it was read.
+    seconds: float = 0
     # What it defines for the messages in other files, only kept during a scan.
     links: Links = field(default_factory=Links)
 
@@ -200,12 +204,13 @@ def _family(language: str) -> str:
 
 def _follow(
     files: list[FileResult], read: Callable[[dict[str, Known], list[int]], Iterable[FileResult | None]],
-    above: str = "",
-) -> int:
+    above: str = "", until: float | None = None,
+) -> tuple[int, str]:
     """Reads the files again whose messages are held in another place, and puts the new results in `files`.
 
     `read` gives the result for each place in the list, or None when it has
-    none. Returns how many files that was so for. `above` is the folder they are in.
+    none. Returns how many files that was so for, and why it stopped early if
+    it did. `above` is the folder they are in, and `until` the moment to stop.
     """
     known: dict[str, Known] = {}
     for file in files:
@@ -213,22 +218,37 @@ def _follow(
             family = _family(file.language)
             known.setdefault(family, Known(BY_NAME[file.language].finds_by, above)).add(file.path, file.links)
     changed = {family: set(one.names) for family, one in known.items()}
-    missed = 0
+    # The files given up, by their place.
+    missed: set[int] = set()
     turn = 0
-    # What a function passes on changes a few times at most, so this ends.
     while not turn or any(changed.values()):
-        places = [
-            place for place, file in enumerate(files)
-            if file.language
-            and known[_family(file.language)].helps(file.path, file.links, changed[_family(file.language)], not turn)
-        ]
+        places = []
+        for place, file in enumerate(files):
+            if not file.language or place in missed:
+                continue
+            if until is not None and time.monotonic() >= until:
+                return len(missed), "the time limit of the whole scan was over"
+            family = _family(file.language)
+            try:
+                if not known[family].helps(file.path, file.links, changed[family], not turn):
+                    continue
+            except TooMuchWork:  # error-scan: ok the files given up are counted in the report
+                missed.add(place)
+                continue
+            if file.seconds > MAX_SECONDS:
+                missed.add(place)
+            else:
+                places.append(place)
         if not places:
             break
+        if turn == MAX_ROUNDS:
+            return len(missed), f"one is handed on through more than {MAX_ROUNDS} functions"
         passing: list[tuple[FileResult, set[PassedOn]]] = []
         for place, found in zip(places, read(known, places), strict=False):
             if found is None:
-                missed += 1
+                missed.add(place)
                 continue
+            found.seconds += files[place].seconds
             before, files[place] = files[place], found
             passing.append((found, found.links.passed_on))
             found.links = before.links
@@ -238,7 +258,7 @@ def _follow(
             family = _family(found.language)
             changed[family] |= known[family].pass_on(found.path, passed_on)
         turn += 1
-    return missed
+    return len(missed), ""
 
 
 def _scan_once(
@@ -315,6 +335,7 @@ def _scan_file(job: Job, known: dict[str, Known] | None = None) -> FileResult:
 def _scan_file_apart(job: Job, known: dict[str, Known] | None = None) -> FileResult:
     """Scans one file. The time limit is kept by whoever calls this."""
     full, shown, frameworks, language, keep_messages = job
+    begun = time.process_time()
     try:
         # A link put in its place since the folder was listed is not followed.
         result = _scan_once(shown, read_file(full, MAX_BYTES, links=False), frameworks, language, known)
@@ -323,6 +344,7 @@ def _scan_file_apart(job: Job, known: dict[str, Known] | None = None) -> FileRes
         result.size = _size(result)
         if result.size > MAX_FOUND_IN_FILE:
             return FileResult(shown, problem=f"{shown}: {TOO_MUCH_IN_FILE}")
+        result.seconds = time.process_time() - begun
         return result
     except OSError as error:
         return FileResult(shown, problem=f"{shown}: could not be read ({error.strerror})")
@@ -536,9 +558,15 @@ def scan(
             yield file
 
     folder = top.parent if root.is_file() else top
-    not_linked += _follow(files, read_again, folder.as_posix().strip("/"))
+    missed, stopped = _follow(files, read_again, folder.as_posix().strip("/"), until)
+    not_linked += missed
     if not_linked:
-        result.problems.append(f"{not_linked:,} files: their messages were not looked up in the other files")
+        which = f"{not_linked:,} files: not every message in them"
+        if not_linked == 1:
+            which = "1 file: not every message in it"
+        result.problems.append(f"{which} was looked up in the other files")
+    if stopped:
+        result.problems.append(f"Not every message was followed to where it is written, {stopped}")
     for file in files:
         if file.problem:
             result.name(result.problems, file.problem)
