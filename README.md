@@ -250,7 +250,7 @@ The code is only read, but it can be written to slow a scan down or to fool whoe
 
     ── Every error message ─────────────────────────────────────────────────────────────────────────────
 
-      src/ports.py
+      In src/ports.py:
         line 12, good: raise ValueError  "The port {port} is not free, choose another"
         line 20, with a problem: raise ValueError  "Failed"
         line 31, could not be judged: raise ValueError  (Its text comes from a variable or another call, so it cannot be read here.)

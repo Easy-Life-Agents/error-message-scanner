@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from error_message_scanner.cli import main
+from error_message_scanner.colors import columns
 from error_message_scanner.languages import PACKS
 from error_message_scanner.scan import scan_source
 from error_message_scanner.words import LEVELS, RULES, SIGNS
@@ -204,7 +205,7 @@ def test_a_technical_text_is_not_lost_when_it_is_taken_from_the_screen(tmp_path,
 
 def test_all_files_not_fully_checked_are_counted(tmp_path, capsys):
     text = report(tmp_path, capsys, {f"a{n}.py": "def f(:\n" for n in range(12)})
-    assert "NOT FULLY CHECKED: 12 files" in text and "    ... and 2 more, see --format json" in text
+    assert "NOT FULLY CHECKED: 12 files" in text and "      ... and 2 more, see --format json" in text
 
 
 def test_the_note_about_braces_is_only_there_with_braces_to_explain(tmp_path, capsys):
@@ -264,3 +265,53 @@ def test_an_output_that_cannot_take_the_lines_gets_simple_ones(tmp_path, encodin
     assert done.returncode == 1 and "?" not in text
     assert ("== Python ===" in text and "\n-- a.py ---" in text and "4 | except" in text) is simple
     assert text.isascii() is simple
+
+
+def _lines_with(name, text):
+    return sum(line.strip().startswith(name) for line in text.split("\n"))
+
+
+@pytest.mark.parametrize("name", [
+    "── b.sh " + "─" * 40 + " 0 problems ──", "━━ The whole scan " + "━" * 40, "-- c.sh " + "-" * 80 + " 0 problems --",
+    "No problems found.",
+])
+def test_the_name_of_a_file_is_never_a_line_of_the_report(tmp_path, capsys, name):
+    script = "#!/bin/bash\necho 'Failed' >&2; exit 1\n"
+    for code in (script, script + "if then ((\n"):
+        text = report(tmp_path / "this", capsys, {name: code}, "--where", "--all-messages")
+        assert (f"  In {name}:\n" if code == script else f"      - {name}\n") in text
+        # The report has lines of its own that are the same, as many as for any other name.
+        usual = report(tmp_path / "other", capsys, {"b.sh": code}, "--where", "--all-messages")
+        assert _lines_with(name, text) == _lines_with(name, usual)
+
+
+def test_with_a_baseline_every_number_is_of_new_problems(tmp_path, capsys):
+    record, code = tmp_path / "record.json", tmp_path / "code"
+    old = "raise ValueError('Failed')\n"
+    report(code, capsys, {"a.py": old}, "--write-baseline", str(record))
+    text = report(code, capsys, {"a.py": old + FOUND["silent-catch"][1]}, "--baseline", str(record))
+    assert re.search(r"━━ Python ━+ 1 new problem ━━\n\n── a\.py ─+ 1 new problem ──\n", text)
+
+
+def test_an_example_is_there_when_no_message_is_offered(tmp_path, capsys):
+    text = report(tmp_path / "a", capsys, {"a.py": "raise ValueError('Failed')\n"})
+    assert "\n        For example: Could not" in text
+    offered = report(tmp_path / "b", capsys, {"b.php": "<?php function f($name) { throw new X('Unknown order'); }"})
+    assert "with a message such as this one" in offered and "For example" not in offered
+
+
+@pytest.mark.parametrize("name", ["\u754c" * 30 + ".py", "e" + "\u0301" * 60 + ".py"])
+def test_a_line_is_as_wide_as_the_others_with_any_letters(tmp_path, capsys, name):
+    text = report(tmp_path, capsys, {name: "raise ValueError('Failed')\n"})
+    [bar] = [line for line in text.split("\n") if line.startswith("── ") and " 1 problem " in line]
+    assert columns(bar) == 100
+
+
+@pytest.mark.parametrize("wide, expected", [(80, 80), (200, 100), (20, 60)])
+def test_the_report_fits_the_terminal(tmp_path, capsys, monkeypatch, wide, expected):
+    size = os.terminal_size((wide, 24))
+    monkeypatch.setattr("error_message_scanner.colors.shutil.get_terminal_size", lambda *_: size)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    text = report(tmp_path, capsys, {"a.py": FOUND["silent-catch"][1]}, "--color", "never")
+    assert max(len(line) for line in text.split("\n")) == expected
+    assert "# error-scan: ok <your reason>\n" in text

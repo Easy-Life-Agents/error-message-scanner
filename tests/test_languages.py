@@ -33,6 +33,7 @@ def test_the_report_has_one_part_for_each_language(mixed, capsys):
     _, text = run(capsys, mixed, "--all-messages", "--where")
     php, python = text.index("━━ PHP ━━━"), text.index("━━ Python ━━━")
     assert php < python < text.index("All languages: 3 files checked. 5 problems found: 2 serious and 3 important.")
+    assert re.findall(r"━━ (.+?) ━+ (.+) ━━\n", text) == [("PHP", "4 problems"), ("Python", "1 problem")]
     for name in ("a.php", "b.php"):
         assert name in text[php:python]
         assert name not in text[python:]
@@ -46,6 +47,8 @@ def test_the_report_has_one_part_for_each_language(mixed, capsys):
 def test_the_limit_is_for_each_language(mixed, capsys):
     _, text = run(capsys, mixed, "--limit", "1")
     assert "3 more not shown" in text
+    two = run(capsys, mixed, "--limit", "2")[1]
+    assert "\n2 more not shown." in two and re.search(r"── a\.php ─+ 1 of 2 problems ──\n", two)
     assert "  IMPORTANT  Message that says too little  line 1, vague-message" in text
     assert re.search(r"── a\.php ─+ 1 of 2 problems ──\n", text)
 
@@ -100,7 +103,7 @@ def test_choosing_a_language_that_is_not_here_is_not_a_clean_scan(tmp_path, caps
     (tmp_path / "c.py").write_text("x = 1\n")
     code, text = run(capsys, tmp_path, "--language", "PHP")
     assert code == 2
-    assert "No code was checked." in text
+    assert "No code was checked." in text and "The whole scan" not in text
 
 
 def test_choosing_a_language_that_is_not_read_is_explained(tmp_path, capsys):
