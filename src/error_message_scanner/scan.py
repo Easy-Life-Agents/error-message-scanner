@@ -11,15 +11,16 @@ import stat
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from functools import cache
+from dataclasses import dataclass, field, replace
+from functools import cache, partial
 from pathlib import Path
 
 from .files import first_bytes, itself, read_file, shown_name, walk
 from .findings import find
 from .languages import BY_EXTENSION, PACKS
+from .linked import Known, Links
 from .model import NOT_JUDGED, Finding, MessageEntry
 from .rules import load_rules
 from .workers import NOT_REACHED, TOO_SLOW, run
@@ -58,6 +59,8 @@ MAX_SCAN_SECONDS = 1800
 MAX_FOUND_IN_FILE = 20_000_000
 MAX_FOUND = 100_000_000
 MAX_MANIFEST = 1_000_000
+# What all files may define for each other, in characters.
+MAX_LINKED = 100_000_000
 # The paths of all files listed, and what the report may use to name those not checked, in characters.
 MAX_LISTED = 100_000_000
 MAX_NAMED = 50_000_000
@@ -90,6 +93,8 @@ class FileResult:
     problem: str = ""
     # The size of what it adds to a report.
     size: int = 0
+    # What it defines for the messages in other files, only kept during a scan.
+    links: Links = field(default_factory=Links)
 
 
 @dataclass
@@ -182,17 +187,75 @@ def language_of(file: Path, links: bool = True) -> str | None:
 def scan_source(
     path: str, source: bytes, frameworks: tuple[str, ...] = (), language: str | None = None
 ) -> FileResult:
+    """Scans one file, with what it defines itself and nothing from other files."""
+    files = [_scan_once(path, source, frameworks, language)]
+    _follow(files, lambda known, places: [_scan_once(path, source, frameworks, language, known) for _ in places])
+    return files[0]
+
+
+def _family(language: str) -> str:
+    """The languages that can use each other's functions and constants share a rule pack."""
+    return BY_NAME[language].rule_pack
+
+
+def _follow(files: list[FileResult], read: Callable[[dict[str, Known], list[int]], Iterable[FileResult | None]]) -> int:
+    """Reads the files again whose messages are held in another place, and puts the new results in `files`.
+
+    `read` gives the result for each place in the list, or None when it has
+    none. Returns how many files that was so for.
+    """
+    known: dict[str, Known] = {}
+    for file in files:
+        if file.language:
+            family = _family(file.language)
+            known.setdefault(family, Known(BY_NAME[file.language].everywhere)).add(file.path, file.links)
+    new = {family: set(one.names) for family, one in known.items()}
+    missed = 0
+    turn = 0
+    # Each function that passes a text on is new only once, so this ends.
+    while not turn or any(new.values()):
+        places = [
+            place for place, file in enumerate(files)
+            if file.language
+            and known[_family(file.language)].helps(file.path, file.links, new[_family(file.language)], not turn)
+        ]
+        if not places:
+            break
+        new = {family: set() for family in known}
+        for place, found in zip(places, read(known, places), strict=False):
+            if found is None:
+                missed += 1
+                continue
+            before, files[place] = files[place], found
+            family = _family(found.language)
+            passed_on, found.links = found.links.passed_on, before.links
+            new[family] |= known[family].pass_on(found.path, passed_on)
+        turn += 1
+    return missed
+
+
+def _scan_once(
+    path: str, source: bytes, frameworks: tuple[str, ...], language: str | None,
+    known: dict[str, Known] | None = None,
+) -> FileResult:
     pack = BY_NAME[language] if language else BY_EXTENSION[Path(path).suffix.lower()]
     # Framework packs so far belong to PHP.
     extra = frameworks if pack.rule_pack == "php" else ()
-    facts = pack.read(source, _rules((*extra, pack.rule_pack)), Path(path).suffix.lower())
+    rules = replace(
+        _rules((*extra, pack.rule_pack)), path=path, known=known[pack.rule_pack] if known is not None else None
+    )
+    facts = pack.read(source, rules, Path(path).suffix.lower())
     findings, messages = find(path, facts, pack.name)
     return FileResult(
         path=path,
         language=pack.name,
         findings=findings,
         messages=messages,
-        places=[Place(path, r.line, r.call, r.goes_to, pack.name) for r in facts.reports],
+        places=[
+            Place(path, r.line, r.call, r.goes_to, pack.name)
+            for r in facts.reports if not (r.passes or r.again)
+        ],
+        links=facts.links,
         handlers=len(facts.handlers),
         statuses=Counter(m.status for m in messages),
         partly_read=facts.partly_read,
@@ -234,20 +297,20 @@ def _time_limit() -> Iterator[None]:
         signal.signal(signal.SIGPROF, before)
 
 
-def _scan_file(job: Job) -> FileResult:
+def _scan_file(job: Job, known: dict[str, Known] | None = None) -> FileResult:
     try:
         with _time_limit():
-            return _scan_file_apart(job)
+            return _scan_file_apart(job, known)
     except _TooSlow:
         return _lost(job, TOO_SLOW)
 
 
-def _scan_file_apart(job: Job) -> FileResult:
+def _scan_file_apart(job: Job, known: dict[str, Known] | None = None) -> FileResult:
     """Scans one file. The time limit is kept by whoever calls this."""
     full, shown, frameworks, language, keep_messages = job
     try:
         # A link put in its place since the folder was listed is not followed.
-        result = scan_source(shown, read_file(full, MAX_BYTES, links=False), frameworks, language)
+        result = _scan_once(shown, read_file(full, MAX_BYTES, links=False), frameworks, language, known)
         if not keep_messages:
             result.messages = []
         result.size = _size(result)
@@ -426,23 +489,49 @@ def scan(
     if any(job[2] for job in work):
         result.frameworks.append("Drupal")
     workers = jobs or min(4, os.cpu_count() or 1)
-    many = len(work) >= PARALLEL_FROM
-    if work and (apart or (many and workers > 1)):
-        files = run(_scan_file_apart, work, workers if many else 1, MAX_SECONDS, _lost, _scan_file, until)
-    else:
-        files = (
-            _lost(job, NOT_REACHED) if until is not None and time.monotonic() >= until else _scan_file(job)
-            for job in work
+
+    def read(given: list[Job], known: dict[str, Known] | None = None) -> Iterator[FileResult]:
+        many = len(given) >= PARALLEL_FROM
+        if given and (apart or (many and workers > 1)):
+            do, here = partial(_scan_file_apart, known=known), partial(_scan_file, known=known)
+            return run(do, given, workers if many else 1, MAX_SECONDS, _lost, here, until)
+        return (
+            _lost(job, NOT_REACHED) if until is not None and time.monotonic() >= until else _scan_file(job, known)
+            for job in given
         )
-    found = 0
-    for place, file in enumerate(files):
+
+    files: list[FileResult] = []
+    found = linked = not_linked = 0
+    first = read(work)
+    for place, file in enumerate(first):
         found += file.size
         if found > MAX_FOUND:
             # Nothing more can be added, so the files after it are not read either.
             for job in work[place:]:
                 result.name(result.problems, f"{job[1]}: {TOO_MUCH}")
-            files.close()
+            first.close()
             break
+        linked += file.links.size
+        if linked > MAX_LINKED:
+            not_linked += 1
+            linked -= file.links.size
+            file.links = Links()
+        files.append(file)
+
+    def read_again(known: dict[str, Known], places: list[int]) -> Iterator[FileResult | None]:
+        nonlocal found
+        for place, file in zip(places, read([work[place] for place in places], known), strict=True):
+            more = file.size - files[place].size
+            if file.problem or found + more > MAX_FOUND:
+                yield None
+                continue
+            found += more
+            yield file
+
+    not_linked += _follow(files, read_again)
+    if not_linked:
+        result.problems.append(f"{not_linked:,} files: their messages were not looked up in the other files")
+    for file in files:
         if file.problem:
             result.name(result.problems, file.problem)
             continue

@@ -28,6 +28,12 @@ class JavaScriptPack(CurlyPack):
     function_types = frozenset(
         {"function_declaration", "generator_function_declaration", "method_definition", *FUNCTIONS}
     )
+    scope_types = function_types
+    noted_types = class_types | {
+        "variable_declarator", "assignment_expression", "augmented_assignment_expression", "for_in_statement",
+        "catch_clause", "update_expression", "import_statement", "enum_declaration", "public_field_definition",
+        "field_definition",
+    }
     handler_type = "catch_clause"
     call_type = "call_expression"
     created_type = "new_expression"
@@ -86,6 +92,137 @@ class JavaScriptPack(CurlyPack):
             else:
                 waiting.extend(reversed(part.named_children))
         return names
+
+    def parameters(self, node: Node) -> tuple[list[str], dict[str, int | None], int | None]:
+        listed = self._parameters(node)
+        single = listed is not None and listed.type == "identifier"
+        given = [listed] if single else listed.named_children if listed is not None else []
+        positions: dict[str, int | None] = {}
+        for place, child in enumerate(c for c in given if c.type not in self.comment_types):
+            named = child.child_by_field_name("pattern") or child.child_by_field_name("left") or child
+            if named.type == "identifier":
+                positions[text_of(named)] = place
+        return self._names(listed), positions, None
+
+    def function_owner(self, node: Node, above: Above | None) -> str | None:
+        around = above.node.type if above is not None else ""
+        # A method of an object is called through a name that this program does not follow.
+        return None if around in ("object", "pair") else super().function_owner(node, above)
+
+    def note(self, node: Node, state: State) -> None:
+        kind, above = node.type, state.above
+        if kind in self.class_types:
+            heritage = next((c for c in node.named_children if c.type == "class_heritage"), None)
+            parent = heritage.named_children[0] if heritage is not None and heritage.named_children else None
+            if parent is not None and parent.type == "extends_clause":
+                parent = parent.child_by_field_name("value")
+            if node.child_by_field_name("name") is not None:
+                state.class_found(
+                    text_of(node.child_by_field_name("name")), [text_of(parent)] if parent is not None else []
+                )
+        elif kind == "import_statement":
+            self._note_import(node, state)
+        elif kind == "enum_declaration":
+            self._note_object(node, node.child_by_field_name("body"), state)
+        elif kind == "variable_declarator":
+            self._note_declared(node, state)
+        elif kind in ("public_field_definition", "field_definition"):
+            name = node.child_by_field_name("name") or node.child_by_field_name("property")
+            value = node.child_by_field_name("value")
+            state.member_set(text_of(name), node, value if value is not None else name)
+        elif kind == "for_in_statement":
+            for name in self._names(node.child_by_field_name("left")):
+                state.name_set(name, node, None, home=node)
+        elif kind == "catch_clause":
+            for name in self._names(node.child_by_field_name("parameter")):
+                state.name_set(name, node, None, home=node)
+        else:
+            left = node.child_by_field_name("left") or node.child_by_field_name("argument")
+            value = node.child_by_field_name("right") if kind == "assignment_expression" else None
+            if left is not None and left.type in ("object_pattern", "array_pattern"):
+                for name in self._names(left):
+                    state.facts.names.put(name, node, None, above)
+            elif left is not None and text_of(left.child_by_field_name("object")) in ("exports", "module.exports"):
+                state.facts.names.put_member("", text_of(left.child_by_field_name("property")), node, value, above)
+            else:
+                self.note_changed(node, left, value, state)
+
+    def _note_declared(self, node: Node, state: State) -> None:
+        above, left = state.above, node.child_by_field_name("name")
+        value = node.child_by_field_name("value")
+        around = above.above if above is not None else None
+        while around is not None and around.node.type == "export_statement":
+            around = around.above
+        inside = above.scope if above is not None else None
+        home = around.node if above.node.type == "lexical_declaration" and around is not None else inside
+        home = home or state.facts.root
+        module = self._required(value)
+        if left.type != "identifier":
+            for name in self._names(left):
+                if module:
+                    state.imported(name, module, name)
+                else:
+                    state.name_set(name, node, None, home=home)
+            return
+        name = text_of(left)
+        if module:
+            state.imported(name, module, "*")
+            return
+        self._note_local(name, node, value, home, state)
+        if value is not None and inside is None:
+            inner = value
+            while inner.type in self.wrapping_types and inner.named_children:
+                inner = self.unwrap(inner)
+            if inner.type == self.call_type and text_of(inner.child_by_field_name("function")) == "Object.freeze":
+                given = self.arguments(inner.child_by_field_name("arguments")).positional
+                inner = given[0] if given else inner
+            if inner.type == "object":
+                self._note_object(node, inner, state)
+
+    def _required(self, value: Node | None) -> str:
+        """The module in `require('./errors')`."""
+        if value is None or value.type != self.call_type or self.split(value) != ("", "require"):
+            return ""
+        given = self.arguments(value.child_by_field_name("arguments")).positional
+        return text_of(given[0]).strip("'\"`") if len(given) == 1 and given[0].type in self.string_types else ""
+
+    @staticmethod
+    def _note_object(node: Node, body: Node | None, state: State) -> None:
+        """The texts of a constant such as `const MESSAGES = {failed: '...'}` or of an `enum`."""
+        name = text_of(node.child_by_field_name("name"))
+        state.class_found(name, [])
+        for child in body.named_children if body is not None else ():
+            if child.type in ("pair", "enum_assignment"):
+                key = child.child_by_field_name("key") or child.child_by_field_name("name")
+                value = child.child_by_field_name("value")
+                state.facts.names.put_member(name, text_of(key).strip("'\""), child, value, state.above)
+
+    @staticmethod
+    def _note_import(node: Node, state: State) -> None:
+        module = text_of(node.child_by_field_name("source")).strip("'\"")
+        clause = next((c for c in node.named_children if c.type == "import_clause"), None)
+        for given in clause.named_children if clause is not None else ():
+            if given.type == "identifier":
+                state.imported(text_of(given), module, "default")
+            elif given.type == "namespace_import":
+                state.imported(text_of(given.named_children[0]), module, "*")
+            for one in given.named_children if given.type == "named_imports" else ():
+                if one.type == "import_specifier":
+                    name = text_of(one.child_by_field_name("name"))
+                    alias = one.child_by_field_name("alias")
+                    state.imported(text_of(alias) if alias is not None else name, module, name)
+
+    def choices(self, node: Node, rules: Rules) -> tuple[list[Node], list[str]] | None:
+        inner = self._message_in(node)
+        return ([inner], []) if inner is not None else super().choices(node, rules)
+
+    def reference(self, node: Node) -> tuple[str, str] | None:
+        if node.type == "identifier":
+            return "", text_of(node)
+        owner = node.child_by_field_name("object") if node.type == "member_expression" else None
+        if owner is None or owner.type not in ("identifier", "this"):
+            return None
+        return text_of(owner), text_of(node.child_by_field_name("property"))
 
     def read_handler(self, node: Node) -> Handler:
         body = node.child_by_field_name("body")

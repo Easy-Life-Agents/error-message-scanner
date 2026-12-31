@@ -95,14 +95,14 @@ def test_no_input_is_slow(name):
 def test_a_file_that_takes_too_long_is_named(tmp_path, monkeypatch):
     (tmp_path / "a.py").write_text("x = 1\n")
     (tmp_path / "b.py").write_text("try:\n    f()\nexcept Exception:\n    pass\n")
-    real = scan_module.scan_source
+    real = scan_module._scan_once
 
     def slow(path, *more):
         while path == "a.py":
             pass
         return real(path, *more)
 
-    monkeypatch.setattr(scan_module, "scan_source", slow)
+    monkeypatch.setattr(scan_module, "_scan_once", slow)
     monkeypatch.setattr(scan_module, "MAX_SECONDS", 0.2)
     result = scan(tmp_path)
     assert result.problems == ["a.py: stopped after 0.2 seconds"]
@@ -378,14 +378,14 @@ def test_a_slow_file_near_the_end_does_not_stop_the_scan(tmp_path, monkeypatch):
         (tmp_path / f"a{number}.js").write_text("a();\n")
     for name in ("m.py", "z0.js", "z1.js"):
         (tmp_path / name).write_text("a()\n")
-    real = scan_module.scan_source
+    real = scan_module._scan_once
 
     def slow(path, *more):
         if path == "m.py":
             pow(7, 10**8)
         return real(path, *more)
 
-    monkeypatch.setattr(scan_module, "scan_source", slow)
+    monkeypatch.setattr(scan_module, "_scan_once", slow)
     monkeypatch.setattr(scan_module, "MAX_SECONDS", 1)
     result = scan(tmp_path, jobs=4)
     assert result.problems == ["m.py: stopped after 1 seconds"]
@@ -444,7 +444,7 @@ def test_the_time_limit_is_kept_when_no_process_can_start(tmp_path, monkeypatch)
     def refused(*_):
         raise BlockingIOError
 
-    monkeypatch.setattr(scan_module, "scan_source", slow)
+    monkeypatch.setattr(scan_module, "_scan_once", slow)
     monkeypatch.setattr(scan_module, "MAX_SECONDS", 0.2)
     monkeypatch.setattr(multiprocessing.get_context("fork").Process, "start", refused)
     assert scan(tmp_path, apart=True).problems == ["a.py: stopped after 0.2 seconds"]
@@ -487,7 +487,7 @@ def test_nothing_goes_on_after_the_scan_is_stopped(tmp_path, sign):
     code = (
         "import sys; sys.path.pop(0)\nfrom error_message_scanner import scan, cli\n"
         "def slow(*_):\n    print('begun', flush=True)\n    pow(7, 10**9)\n"
-        "scan.scan_source = slow\nsys.exit(cli.main())\n"
+        "scan._scan_once = slow\nsys.exit(cli.main())\n"
     )
     started = subprocess.Popen(
         [sys.executable, "-c", code, str(tmp_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -509,7 +509,7 @@ def test_a_scan_ends_with_the_launcher(tmp_path):
     code = (
         "import sys; sys.path.pop(0)\nfrom error_message_scanner import scan, cli\n"
         "def slow(*_):\n    print('begun', flush=True)\n    pow(7, 10**9)\n"
-        "scan.scan_source = slow\nsys.exit(cli.main())\n"
+        "scan._scan_once = slow\nsys.exit(cli.main())\n"
     )
     launcher = "import subprocess, sys; subprocess.run([sys.executable, '-c', *sys.argv[1:]])"
     started = subprocess.Popen(

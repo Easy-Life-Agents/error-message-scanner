@@ -8,7 +8,19 @@ from tree_sitter import Node
 
 from ..model import Function, Handler, Message
 from ..rules import Rules
-from .base import MAX_DEPTH, RAISED, Above, Arguments, LanguagePack, State, line_of, mentions, receiver_of, text_of
+from .base import (
+    MAX_DEPTH,
+    PARENT_MESSAGE,
+    RAISED,
+    Above,
+    Arguments,
+    LanguagePack,
+    State,
+    line_of,
+    mentions,
+    receiver_of,
+    text_of,
+)
 
 BROAD = {"Exception", "BaseException"}
 # ValueError is left out: programs raise it with a message of their own.
@@ -22,7 +34,17 @@ class PythonPack(LanguagePack):
     name = "Python"
     extensions = (".py", ".pyw", ".pyi")
     rule_pack = "python"
+    class_types = frozenset({"class_definition"})
     function_types = frozenset({"function_definition"})
+    scope_types = frozenset({"function_definition", "lambda"})
+    string_types = frozenset({"string", "concatenated_string"})
+    noted_types = frozenset(
+        {
+            "assignment", "augmented_assignment", "for_statement", "for_in_clause", "named_expression",
+            "as_pattern_target", "global_statement", "nonlocal_statement", "import_statement",
+            "import_from_statement", "class_definition",
+        }
+    )
     handler_type = "except_clause"
 
     def grammar(self, extension: str = "") -> object:
@@ -36,6 +58,101 @@ class PythonPack(LanguagePack):
             if found and child.type != "comment":
                 parameters.append(found.group())
         return Function(text_of(node.child_by_field_name("name")), parameters)
+
+    def parameters(self, node: Node) -> tuple[list[str], dict[str, int | None], int | None]:
+        listed = node.child_by_field_name("parameters")
+        names, positions, at = [], {}, 0
+        for child in listed.named_children if listed is not None else ():
+            if child.type in ("comment", "positional_separator"):
+                continue
+            named = child.child_by_field_name("name") or (child.named_children[0] if child.named_children else child)
+            name = text_of(named)
+            if child.type in ("keyword_separator", "list_splat_pattern"):
+                at = None
+            elif child.type != "dictionary_splat_pattern" and named.type == "identifier":
+                if not names and name in ("self", "cls"):
+                    # The caller does not give this one.
+                    at = -1
+                positions[name] = at
+                at = at + 1 if at is not None else None
+            names.append(name)
+        return names, positions, None
+
+    def note(self, node: Node, state: State) -> None:
+        if node.type == "class_definition":
+            listed = node.child_by_field_name("superclasses")
+            given = listed.named_children if listed is not None else ()
+            parents = [text_of(c) for c in given if c.type in ("identifier", "attribute")]
+            state.class_found(text_of(node.child_by_field_name("name")), parents)
+        elif node.type.startswith("import_"):
+            self._note_import(node, state)
+        elif node.type in ("global_statement", "nonlocal_statement"):
+            for name in node.named_children:
+                state.name_set(text_of(name), node, None)
+        elif node.type == "as_pattern_target":
+            self._note_targets(node, node, None, state)
+        else:
+            left = node.child_by_field_name("left") or node.child_by_field_name("name")
+            right = node.child_by_field_name("right") or node.child_by_field_name("value")
+            if left is not None and right is not None:
+                value = right if node.type in ("assignment", "named_expression") else None
+                # A loop gives its name a value before what is in it runs.
+                self._note_targets(left if node.type == "for_statement" else node, left, value, state)
+
+    def _note_targets(self, node: Node, target: Node, value: Node | None, state: State) -> None:
+        waiting = [(target, value)]
+        while waiting:
+            part, value = waiting.pop()
+            if part.type == "identifier":
+                state.name_set(text_of(part), node, value)
+            elif part.type == "attribute":
+                if text_of(part.child_by_field_name("object")) in ("self", "cls"):
+                    state.member_set(text_of(part.child_by_field_name("attribute")), node, value)
+            elif part.type != "subscript":
+                waiting += [(child, None) for child in part.named_children]
+
+    @staticmethod
+    def _note_import(node: Node, state: State) -> None:
+        module = text_of(node.child_by_field_name("module_name"))
+        for given in node.children_by_field_name("name"):
+            alias = given.child_by_field_name("alias")
+            original = text_of(given.child_by_field_name("name") if alias is not None else given)
+            if module:
+                state.imported(text_of(alias) if alias is not None else original, module, original)
+            else:
+                state.imported(text_of(alias) if alias is not None else original, original, "*")
+
+    def choices(self, node: Node, rules: Rules) -> tuple[list[Node], list[str]] | None:
+        if node.type == "parenthesized_expression":
+            return [c for c in node.named_children if c.type != "comment"], []
+        if node.type == "conditional_expression":
+            given = [c for c in node.named_children if c.type != "comment"]
+            return ([given[0], given[2]], []) if len(given) == 3 else None
+        if node.type == "boolean_operator" and text_of(node.child_by_field_name("operator")) == "or":
+            return [node.child_by_field_name("left"), node.child_by_field_name("right")], []
+        if node.type == "binary_operator" and text_of(node.child_by_field_name("operator")) == "%":
+            return [node.child_by_field_name("left")], self.telling_values([node.child_by_field_name("right")])
+        if node.type != "call":
+            return None
+        function = node.child_by_field_name("function")
+        receiver, name = self._split(function)
+        arguments = self._arguments(node)
+        if name == "format" and receiver:
+            given = [*arguments.positional, *arguments.named.values()]
+            return [function.child_by_field_name("object")], [text_of(a) for a in given]
+        at = 0 if name == "str" and not receiver else rules.wrappers.get(name)
+        return ([arguments.positional[at]], []) if at is not None and len(arguments.positional) > at else None
+
+    def reference(self, node: Node) -> tuple[str, str] | None:
+        if node.type == "identifier":
+            return "", text_of(node)
+        if node.type != "attribute":
+            return None
+        owner, name = node.child_by_field_name("object"), text_of(node.child_by_field_name("attribute"))
+        if name == "value" and owner.type == "attribute":
+            # A member of an `Enum`.
+            return self.reference(owner)
+        return (text_of(owner), name) if owner.type == "identifier" else None
 
     def read_handler(self, node: Node) -> Handler:
         body = next((c for c in node.children if c.type == "block"), None)
@@ -90,10 +207,25 @@ class PythonPack(LanguagePack):
                 state.suppress(node)
         rule = state.rules.find_call(receiver, name, arguments)
         if rule is None:
+            if name == "__init__" and receiver == "super()":
+                self._visit_parent(node, arguments, state)
+            state.follow_call(node, receiver, name, arguments)
             return
         exc_info = arguments.named.get("exc_info")
         has_cause = exc_info is not None and text_of(exc_info) not in ("False", "None")
         state.report(node, f"{receiver}.{name}" if receiver else name, rule, arguments, has_cause)
+
+    def _visit_parent(self, node: Node, arguments: Arguments, state: State) -> None:
+        """An error class hands its text to the class it extends."""
+        owner = state.above.owner if state.above is not None else None
+        parents = text_of(owner.child_by_field_name("superclasses")) if owner is not None else ""
+        if not arguments.positional or not re.search(r"(Error|Exception)\b", parents):
+            return
+        message = Message()
+        self.fill_message(arguments.positional[0], message, state.rules)
+        if " " in message.literal.strip():
+            state.writes_error(node)
+            state.report(node, "super", PARENT_MESSAGE, arguments, False, message)
 
     def _visit_raise(self, node: Node, state: State) -> None:
         state.note_raise()

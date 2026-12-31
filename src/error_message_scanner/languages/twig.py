@@ -467,6 +467,9 @@ class Template:
         self.facts.handlers += found.handlers
         self.facts.accepted |= found.accepted
         self.facts.partly_read |= found.partly_read
+        if self.stand is None:
+            # A script with Twig in it has names that only this program made up.
+            self.facts.links = found.links
 
     def _restore_report(self, report: Report) -> bool:
         """Puts the Twig back. False when there is no room left for it: one long piece can stand in many reports."""

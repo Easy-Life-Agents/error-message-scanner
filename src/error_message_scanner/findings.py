@@ -6,6 +6,7 @@ import hashlib
 from collections import Counter
 from collections.abc import Sequence
 
+from .languages.follow import GIVEN_BY_CALLER, JUDGED_THERE, WRITTEN_BY_CLASS
 from .model import GOOD, NOT_JUDGED, PROBLEM, FileFacts, Finding, Function, Handler, MessageEntry, Report
 from .scoring import POINTS, can_judge, missing_points, shows_raw_error
 from .suggested import better_message, message_for_catch
@@ -15,6 +16,7 @@ GENERIC_ERRORS = GENERIC_EXCEPTIONS | {
     "Error", "Throwable", "RuntimeException", "IllegalStateException", "IllegalArgumentException"
 }
 IN_A_VARIABLE = "Its text is held in a variable or made by another call."
+NOT_READ = {IN_A_VARIABLE, GIVEN_BY_CALLER, WRITTEN_BY_CLASS}
 ACCEPTED = "A comment in the code gives a reason for it."
 
 # The most of a message that is repeated in a report.
@@ -40,6 +42,8 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
     def add(
         rule: str, severity: str, line: int, source: str, function: Function | None, problem: str, **more
     ) -> Finding | None:
+        if more.get("written_path") == path and more["written_line"] in facts.accepted:
+            return None
         # A catch has been asked about already. A reason inside it may be for one line only.
         if rule != "silent-catch" and not facts.accepted.isdisjoint(range(line, _last_line(line, source) + 1)):
             return None
@@ -84,19 +88,26 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
     dropped = {(f.line, f.source): f for f in findings if f.rule == "lost-cause"}
     generic = GENERIC_ERRORS if language in NAMES_ERRORS else GENERIC_EXCEPTIONS
     for report in facts.reports:
-        finding, reason, score, missing = _judge(report, add, generic, language)
+        written_path, written_line = report.written or ("", None)
+        placed = {"written_path": written_path or path, "written_line": written_line} if written_line else {}
+
+        def judged(*given, add=add, placed=placed, **more) -> Finding | None:
+            return add(*given, **more, **placed)
+
+        finding, reason, score, missing = _judge(report, judged, generic, language)
         lost = dropped.get((report.line, report.source))
         if lost is not None and can_judge(report):
             lost.suggested_message = finding.suggested_message if finding else better_message(report, language)
         if not report.listed:
             continue
         about = [f for f in (finding, lost) if f is not None]
-        text = report.message.text.strip()[:MAX_SHOWN] if report.message and reason != IN_A_VARIABLE else ""
+        text = report.message.text.strip()[:MAX_SHOWN] if report.message and reason not in NOT_READ else ""
         entry = MessageEntry(
             text=text or None, source=report.source, language=language, path=path, line=report.line,
             function=report.function.name if report.function else "", call=report.call, level=report.level,
             goes_to=report.goes_to, status=PROBLEM if about else NOT_JUDGED if reason else GOOD,
             reason=None if about else reason, score=score, missing=missing,
+            **placed,
         )
         entries.append((entry, about))
     _add_fingerprints(findings)
@@ -112,6 +123,8 @@ def _judge(
 ) -> tuple[Finding | None, str | None, int | None, list[str]]:
     """The finding about a report, or why there is none to give, with its score and what it lacks."""
     where = (report.line, report.source, report.function)
+    if report.reason in (JUDGED_THERE, WRITTEN_BY_CLASS):
+        return None, report.reason, None, []
     if report.message is None and report.call.startswith("exit "):
         finding = add(
             "no-message", "medium", *where, f"The script stops here with code {report.call[5:]} and says nothing.",
@@ -145,7 +158,7 @@ def _judge(
         )
         return finding, None if finding else ACCEPTED, None, []
     if not can_judge(report):
-        return None, IN_A_VARIABLE, None, []
+        return None, report.reason or IN_A_VARIABLE, None, []
     missing = missing_points(report)
     score = 4 - len(missing)
     if score > 2:

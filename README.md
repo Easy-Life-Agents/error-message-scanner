@@ -98,6 +98,21 @@ The report has one part for each language, with its own findings and totals:
 A message is scored on four parts: what was being done, which item, the cause, and what to do next. The score
 comes from fixed rules about the words. It is a guide, and it cannot tell whether a message is true.
 
+### Messages kept somewhere else
+
+A message is often not in the call that reports it. The scanner follows the name to the text and judges that:
+
+- a variable set in the same function, with each branch as a text of its own
+- a constant, a property or an `enum`, also in another file
+- a parameter: when `fail(message)` raises its `message`, every call such as `fail("Save failed")` is judged where it
+  is made, also when one such function hands the text to the next
+- the second argument of an error, as in `new HttpException(500, 'Save failed')`
+
+The report then says where the text is written. It goes on until nothing new is found.
+
+It never guesses. A message stays `not-judged` when its text comes from a database, a server or a person, is put
+together step by step, is picked from a list, or when a name could mean two functions or classes.
+
 Useful options:
 
 - `--where` lists every place an error is reported.
@@ -168,7 +183,7 @@ its value." It is made from the words and values in the code. When those do not 
 `suggestion` says what the message lacks.
 
 With `--format json` they are under `messages`, each with its text, place, level, who sees it, score and the
-findings about it. Every finding and message names its language, and `languages` has the totals of each. The exit code still depends on the findings only. A baseline hides findings, not messages.
+findings about it. `written_path` and `written_line` say where the text is when it is not on the line of the call. Every finding and message names its language, and `languages` has the totals of each. The exit code still depends on the findings only. A baseline hides findings, not messages.
 
 **What counts:** errors that are raised or thrown, log calls at warning or above, messages that tell a person
 something failed, `trigger_error`, and the messages of validation constraints.
@@ -177,7 +192,8 @@ something failed, `trigger_error`, and the messages of validation constraints.
 
 - notices, information, debug lines and deprecation notices
 - an error that is caught with no message, which is a finding instead
-- text that is put together elsewhere: the place is listed as `not-judged`, without the text
+- text that cannot be followed to where it is written: the place is listed as `not-judged`, without the text
+- a call to a function that passes its text on, when the text of that call is not known
 - code in a language that is not supported yet, which is named at the end
 
 ## Development

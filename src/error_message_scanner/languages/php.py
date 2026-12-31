@@ -5,18 +5,20 @@ import re
 import tree_sitter_php
 from tree_sitter import Node
 
-from ..model import SCREEN, Function, Handler, Message
+from ..model import MAX_NAME, SCREEN, Function, Handler, Message
 from ..rules import CallRule, Rules
 from .base import (
     CONSTRAINT,
     MAX_DEPTH,
     NOTED,
+    PARENT_MESSAGE,
     RAISED,
     RAISED_UNREAD,
     Above,
     Arguments,
     LanguagePack,
     State,
+    class_name,
     line_of,
     mentions,
     receiver_of,
@@ -43,8 +45,18 @@ class PhpPack(LanguagePack):
     name = "PHP"
     extensions = (".php", ".phtml", ".inc", ".module", ".install", ".theme", ".profile", ".engine")
     rule_pack = "php"
-    class_types = frozenset({"class_declaration"})
+    class_types = frozenset({"class_declaration", "trait_declaration", "enum_declaration", "interface_declaration"})
     function_types = frozenset({"function_definition", "method_declaration"})
+    scope_types = function_types | {"anonymous_function", "arrow_function"}
+    string_types = frozenset({"string", "encapsed_string", "heredoc", "nowdoc"})
+    noted_types = class_types | {
+        "assignment_expression", "augmented_assignment_expression", "reference_assignment_expression",
+        "foreach_statement", "catch_clause", "global_declaration", "static_variable_declaration", "const_element",
+        "property_element", "property_promotion_parameter", "enum_case", "namespace_use_declaration",
+        "namespace_definition",
+    }
+    everywhere = True
+    joined_by = "->"
     handler_type = "catch_clause"
 
     def grammar(self, extension: str = "") -> object:
@@ -58,6 +70,138 @@ class PhpPack(LanguagePack):
             if child.child_by_field_name("name") is not None
         ]
         return Function(text_of(node.child_by_field_name("name")), parameters)
+
+    def parameters(self, node: Node) -> tuple[list[str], dict[str, int | None], int | None]:
+        listed = node.child_by_field_name("parameters")
+        names, positions = [], {}
+        for child in listed.named_children if listed is not None else ():
+            name = text_of(child.child_by_field_name("name"))
+            if name:
+                if child.type != "variadic_parameter":
+                    positions[name] = len(names)
+                names.append(name)
+        return names, positions, None
+
+    def hides(self, node: Node, name: str) -> bool:
+        if node.type == "anonymous_function":
+            brought = next((c for c in node.named_children if c.type == "anonymous_function_use_clause"), None)
+            return name not in {text_of(c) for c in (brought.named_children if brought is not None else ())}
+        return node.type in self.function_types
+
+    def note(self, node: Node, state: State) -> None:
+        kind = node.type
+        if kind in self.class_types:
+            base = next((c for c in node.named_children if c.type == "base_clause"), None)
+            parents = [text_of(c) for c in (base.named_children if base is not None else ())]
+            state.class_found(text_of(node.child_by_field_name("name")), parents)
+        elif kind == "namespace_definition":
+            state.facts.links.module = text_of(node.child_by_field_name("name"))[:MAX_NAME]
+        elif kind == "namespace_use_declaration":
+            self._note_import(node, state)
+        elif kind in ("const_element", "enum_case"):
+            given = [c for c in node.named_children if c.type != "comment"]
+            if len(given) > 1:
+                state.name_set(text_of(given[0]), node, given[-1])
+        elif kind in ("property_element", "property_promotion_parameter"):
+            state.member_set(text_of(node.child_by_field_name("name")).lstrip("$"), node, self._default(node))
+        elif kind == "foreach_statement":
+            for child in node.named_children[1:]:
+                if child != node.child_by_field_name("body"):
+                    self._note_targets(child, child, None, state)
+        elif kind == "catch_clause":
+            name = node.child_by_field_name("name")
+            if name is not None:
+                state.name_set(text_of(name), name, None)
+        elif kind == "global_declaration":
+            self._note_targets(node, node, None, state)
+        elif kind == "static_variable_declaration":
+            state.name_set(text_of(node.child_by_field_name("name")), node, None)
+        else:
+            left = node.child_by_field_name("left")
+            value = node.child_by_field_name("right") if kind == "assignment_expression" else None
+            if left is not None:
+                self._note_targets(node, left, value, state)
+
+    @staticmethod
+    def _default(node: Node) -> Node | None:
+        """The value of a property. One declared without one is empty until the code gives it a value."""
+        value = node.child_by_field_name("default_value")
+        return value if value is not None or node.type != "property_element" else node.child_by_field_name("name")
+
+    def is_nothing(self, node: Node) -> bool:
+        # The name of a property stands for a value it does not have yet, see `_default`.
+        return super().is_nothing(node) or (
+            node.type == "variable_name" and node.parent is not None and node.parent.type == "property_element"
+        )
+
+    def _note_targets(self, node: Node, target: Node, value: Node | None, state: State) -> None:
+        waiting = [(target, value)]
+        while waiting:
+            part, value = waiting.pop()
+            if part.type == "variable_name":
+                state.name_set(text_of(part), node, value)
+            elif part.type == "member_access_expression":
+                if text_of(part.child_by_field_name("object")) == "$this":
+                    state.member_set(text_of(part.child_by_field_name("name")), node, value)
+            elif part.type == "scoped_property_access_expression":
+                if text_of(part.child_by_field_name("scope")) in ("self", "static"):
+                    state.member_set(text_of(part.child_by_field_name("name")).lstrip("$"), node, value)
+            elif part.type != "subscript_expression":
+                waiting += [(child, None) for child in part.named_children]
+
+    @staticmethod
+    def _note_import(node: Node, state: State) -> None:
+        prefix = next((text_of(c) for c in node.named_children if c.type == "namespace_name"), "")
+        group = next((c for c in node.named_children if c.type == "namespace_use_group"), node)
+        for clause in group.named_children:
+            if clause.type != "namespace_use_clause":
+                continue
+            alias = clause.child_by_field_name("alias")
+            given = next((c for c in clause.named_children if c != alias), None)
+            full = "\\".join(part for part in (prefix, text_of(given)) if part).lstrip("\\")
+            module, _, name = full.rpartition("\\")
+            state.imported(text_of(alias) if alias is not None else name, module, name)
+
+    def choices(self, node: Node, rules: Rules) -> tuple[list[Node], list[str]] | None:
+        if node.type == "parenthesized_expression":
+            return [c for c in node.named_children if c.type != "comment"], []
+        if node.type == "cast_expression":
+            return [node.child_by_field_name("value")], []
+        if node.type == "conditional_expression":
+            first = node.child_by_field_name("body") or node.child_by_field_name("condition")
+            return [first, node.child_by_field_name("alternative")], []
+        if node.type == "binary_expression" and text_of(node.child_by_field_name("operator")) == "??":
+            return [node.child_by_field_name("left"), node.child_by_field_name("right")], []
+        if node.type in CALLS:
+            name, arguments = self._split(node)[1], self._arguments(node.child_by_field_name("arguments"))
+        elif node.type == "object_creation_expression":
+            name, arguments = self._created(node)
+        else:
+            return None
+        at = rules.wrappers.get(name)
+        if at is None or len(arguments.positional) <= at:
+            return None
+        return [arguments.positional[at]], self.telling_values(arguments.positional[at + 1 :])
+
+    def reference(self, node: Node) -> tuple[str, str] | None:
+        if node.type in ("variable_name", "name", "qualified_name"):
+            return "", text_of(node).rsplit("\\", 1)[-1]
+        if node.type == "class_constant_access_expression" and len(node.named_children) == 2:
+            return text_of(node.named_children[0]), text_of(node.named_children[1])
+        if node.type == "scoped_property_access_expression":
+            return text_of(node.child_by_field_name("scope")), text_of(node.child_by_field_name("name")).lstrip("$")
+        if node.type != "member_access_expression":
+            return None
+        owner, name = node.child_by_field_name("object"), text_of(node.child_by_field_name("name"))
+        if name == "value" and owner.type == "class_constant_access_expression":
+            return self.reference(owner)
+        return (text_of(owner), name) if owner.type == "variable_name" else None
+
+    def owner_name(self, owner: str, above: Above | None) -> str | None:
+        if owner == "$constraint":
+            # Drupal and Symfony name the class that checks a constraint after it.
+            return class_name(above).removesuffix("Validator") or None
+        return super().owner_name(owner if owner != "self" else "$this", above)
 
     def read_handler(self, node: Node) -> Handler:
         body = node.child_by_field_name("body")
@@ -117,6 +261,27 @@ class PhpPack(LanguagePack):
             return
         if rule is not None:
             state.report(node, f"{receiver}->{name}" if receiver else name, rule, arguments, False)
+            return
+        if name == "__construct" and receiver == "parent":
+            self._visit_parent(node, arguments, state)
+        state.follow_call(node, receiver, name, arguments)
+
+    def _visit_parent(self, node: Node, arguments: Arguments, state: State) -> None:
+        """An error class hands its text to the class it extends."""
+        if not arguments.positional or not self._extends(state, ("Exception", "Error")):
+            return
+        message = Message()
+        self.fill_message(arguments.positional[0], message, state.rules)
+        if " " in message.literal.strip():
+            state.writes_error(node)
+            state.report(node, "parent::__construct", PARENT_MESSAGE, arguments, False, message)
+
+    @staticmethod
+    def _extends(state: State, endings: tuple[str, ...]) -> bool:
+        """True when the class around this extends one whose name ends so."""
+        owner = state.above.owner if state.above is not None else None
+        base = next((c for c in owner.named_children if c.type == "base_clause"), None) if owner else None
+        return base is not None and text_of(base).endswith(endings)
 
     @staticmethod
     def _is_notice(node: Node) -> bool:
@@ -137,10 +302,12 @@ class PhpPack(LanguagePack):
         name, value = node.child_by_field_name("name"), node.child_by_field_name("default_value")
         if value is None or not text_of(name).lower().endswith("message"):
             return
-        owner = state.above.owner if state.above is not None else None
-        base = next((c for c in owner.named_children if c.type == "base_clause"), None) if owner else None
-        if base is not None and text_of(base).endswith("Constraint"):
-            call = f"{text_of(owner.child_by_field_name('name'))}::{text_of(name)}"
+        if self._extends(state, ("Exception", "Error")) and text_of(name) == "$message":
+            state.writes_error(node)
+        if self._extends(state, ("Constraint",)):
+            owner = class_name(state.above)
+            state.facts.judged.add((owner, text_of(name).lstrip("$")))
+            call = f"{owner}::{text_of(name)}"
             state.report(node, call, CONSTRAINT, Arguments([value], {}, text_of(value)), False)
 
     def _visit_throw(self, node: Node, state: State) -> None:
