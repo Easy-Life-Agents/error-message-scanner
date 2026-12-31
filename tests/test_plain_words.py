@@ -63,7 +63,8 @@ def test_what_a_baseline_holds_back_is_not_called_no_problems(tmp_path, capsys):
     record = tmp_path / "record.json"
     code = tmp_path / "code"
     assert "No problems found." in report(code, capsys, {"a.py": "x = 1\n"})
-    assert "3" not in report(code, capsys, {"a.py": FOUND["silent-catch"][1]}, "--write-baseline", str(record))
+    saved = report(code, capsys, {"a.py": FOUND["silent-catch"][1]}, "--write-baseline", str(record))
+    assert saved.startswith("Saved the problems of today, 1 in all, in ")
     text = report(code, capsys, {}, "--baseline", str(record))
     assert "No new problems found." in text and "Not shown: 1 older problem that" in text
 
