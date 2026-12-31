@@ -651,7 +651,8 @@ def test_a_large_program_can_ask_for_a_scan(tmp_path, jobs):
         (tmp_path / f"a{number}.py").write_text("x = 1\n" * 2_000)
     code = (
         "import mmap, sys\nfrom pathlib import Path\nfrom error_message_scanner.scan import scan\n"
-        "held = mmap.mmap(-1, 5_000_000_000, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS | mmap.MAP_NORESERVE)\n"
+        "no_reserve = getattr(mmap, 'MAP_NORESERVE', 0x4000)  # Python 3.11 has no name for it\n"
+        "held = mmap.mmap(-1, 5_000_000_000, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS | no_reserve)\n"
         "done = scan(Path(sys.argv[1]), jobs=int(sys.argv[2]))\nprint(len(done.problems), done.languages.total())\n"
     )
     done = subprocess.run(
