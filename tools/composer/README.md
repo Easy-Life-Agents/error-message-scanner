@@ -52,6 +52,7 @@ above works in both.
 
         If anything goes wrong here, it looks as if nobody is told: this scanner found no message and
         nothing in the log.
+        Who gets it: nobody, as far as this scanner can see.
 
         How to fix it, one of these:
           • Write the error in the log, for example: Could not load the invoice {$invoice_id}: {$e->getMessage()}.

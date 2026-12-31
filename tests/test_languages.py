@@ -30,7 +30,7 @@ def run_json(capsys, *arguments):
 
 
 def test_the_report_has_one_part_for_each_language(mixed, capsys):
-    _, text = run(capsys, mixed, "--all-messages", "--where")
+    _, text = run(capsys, mixed, "--all-messages")
     php, python = text.index("━━ PHP ━━━"), text.index("━━ Python ━━━")
     assert php < python < text.index("All languages: 3 files checked. 5 problems found: 2 serious and 3 important.")
     assert re.findall(r"━━ (.+?) ━+ (.+) ━━\n", text) == [("PHP", "4 problems"), ("Python", "1 problem")]

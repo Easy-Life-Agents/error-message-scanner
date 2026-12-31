@@ -217,7 +217,7 @@ def test_control_codes_in_scanned_code_are_not_printed(tmp_path, capsys):
 def test_runs_as_a_command(tmp_path):
     (tmp_path / "a.py").write_text("raise ValueError('Failed')\n")
     done = subprocess.run(
-        [sys.executable, "-m", "error_message_scanner", str(tmp_path), "--where"], capture_output=True, text=True,
+        [sys.executable, "-m", "error_message_scanner", str(tmp_path)], capture_output=True, text=True,
         check=False, timeout=60,
     )
     assert done.returncode == 1, done.stderr

@@ -147,7 +147,7 @@ def test_a_text_cannot_give_an_order_to_a_build_server(tmp_path, capsys, text):
         "a.js": f"throw new Error('Failed {padding} {text} {padding} {text}')\n",
         "b.js": f"function saveFile(id) {{ try {{ f() }} catch (e) {{ alert('{padding} {text} ' + e.message) }} }}\n",
     }.items():
-        shown = report(tmp_path, capsys, {name: code}, "--all-messages", "--where")
+        shown = report(tmp_path, capsys, {name: code}, "--all-messages")
         assert not re.search(r"^\s*(::|##)|##vso\[|##\[", shown, re.MULTILINE), shown
 
 
@@ -243,9 +243,9 @@ def test_problems_are_together_by_file_and_the_worst_file_comes_first(tmp_path, 
 
 def test_the_lines_across_the_report_have_one_width(tmp_path, capsys):
     long = "d" * 90 + ".py"
-    text = report(tmp_path, capsys, {long: "raise ValueError('Failed')\n", "a.py": FOUND["silent-catch"][1]}, "--where")
+    text = report(tmp_path, capsys, {long: "raise ValueError('Failed')\n", "a.py": FOUND["silent-catch"][1]})
     bars = [line for line in text.split("\n") if line.startswith(("──", "━━"))]
-    assert len(bars) == 6 and {len(bar) for bar in bars if long not in bar} == {100}
+    assert len(bars) == 5 and {len(bar) for bar in bars if long not in bar} == {100}
     assert f"── {long} ─── 1 problem ──" in bars
 
 
@@ -278,10 +278,10 @@ def _lines_with(name, text):
 def test_the_name_of_a_file_is_never_a_line_of_the_report(tmp_path, capsys, name):
     script = "#!/bin/bash\necho 'Failed' >&2; exit 1\n"
     for code in (script, script + "if then ((\n"):
-        text = report(tmp_path / "this", capsys, {name: code}, "--where", "--all-messages")
+        text = report(tmp_path / "this", capsys, {name: code}, "--all-messages")
         assert (f"  In {name}:\n" if code == script else f"      - {name}\n") in text
         # The report has lines of its own that are the same, as many as for any other name.
-        usual = report(tmp_path / "other", capsys, {"b.sh": code}, "--where", "--all-messages")
+        usual = report(tmp_path / "other", capsys, {"b.sh": code}, "--all-messages")
         assert _lines_with(name, text) == _lines_with(name, usual)
 
 
@@ -315,3 +315,74 @@ def test_the_report_fits_the_terminal(tmp_path, capsys, monkeypatch, wide, expec
     text = report(tmp_path, capsys, {"a.py": FOUND["silent-catch"][1]}, "--color", "never")
     assert max(len(line) for line in text.split("\n")) == expected
     assert "# error-scan: ok <your reason>\n" in text
+
+
+@pytest.mark.parametrize("rule, who", [
+    ("silent-catch", "nobody, as far as this scanner can see"), ("suppressed-error", "nobody, as far as this scanner"),
+    ("lost-cause", "another part of the program, which"), ("no-message", "another part of the program, which"),
+    ("raw-error-on-screen", "the person using the program"),
+])
+def test_every_problem_says_who_gets_the_message(tmp_path, capsys, rule, who):
+    name, code = FOUND[rule]
+    text = report(tmp_path, capsys, {name: code})
+    parts = [part for part in re.split(r"\n(?=  [A-Z]+  )", text) if re.search(r"^ .*line \d+, ", part)]
+    assert parts and all(part.count("    Who gets it: ") == 1 for part in parts)
+    assert any(f", {rule}\n" in part and f"    Who gets it: {who}" in part for part in parts)
+
+
+def test_the_list_of_messages_says_who_gets_each(tmp_path, capsys):
+    text = report(tmp_path, capsys, {
+        "a.js": "function f() { throw new Error('Failed') }\ntry { f() } catch (e) { alert('Something went wrong') }\nconsole.error('Failed')\n",
+    }, "--all-messages")
+    assert 'line 1, with a problem, for another part of the program: throw Error  "Failed"' in text
+    assert "line 2, with a problem, for the person using the program: alert" in text
+
+
+def test_the_option_that_is_gone_still_lets_a_build_run(tmp_path, capsys):
+    (tmp_path / "a.py").write_text("raise ValueError('Failed')\n")
+    usual = main([str(tmp_path)]), capsys.readouterr()
+    old = main([str(tmp_path), "--where"]), capsys.readouterr()
+    assert (old[0], old[1].out) == (usual[0], usual[1].out) == (1, usual[1].out)
+    assert "--where is no longer needed" in old[1].err and not usual[1].err
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert "--where" not in capsys.readouterr().out
+
+
+TREE = {
+    "a.py": "x = 1\n", "b.js": "f()\n", "picture.png": "x", "tool": "#!/bin/bash\nls\n", "notes": "x\n",
+    "tests/c.py": "x = 1\n", "sub/tests/d.py": "x = 1\n", "vendor/e.php": "<?php f();", ".hidden/f.py": "x = 1\n",
+}
+
+
+@pytest.mark.parametrize("patterns, said, files, unused", [
+    ([], None, [], []),
+    (["tests"], "1 folder", [], []),
+    (["*/tests"], "2 folders", [], []),
+    (["*.js"], "1 file", ["b.js"], []),
+    (["tests", "*.js", "tool"], "1 folder and 2 files", ["b.js", "tool"], []),
+    (["*.png", "notes"], None, [], []),
+    (["test"], None, [], ["test"]),
+    (["vendor", ".hidden"], None, [], []),
+    (["*.js", "tset", "tset"], "1 file", ["b.js"], ["tset"]),
+])
+def test_what_was_left_out_on_request_is_said(tmp_path, capsys, patterns, said, files, unused):
+    options = [part for pattern in patterns for part in ("--exclude", pattern)]
+    text = report(tmp_path, capsys, TREE, *options)
+    assert "Not checked: 2 folders. The scanner leaves out hidden folders and code of others" in text
+    if said:
+        assert f"Not checked: {said} that you left out with --exclude." in text
+    else:
+        assert "that you left out" not in text
+    assert re.findall(r"NOTE: --exclude (\S+) left nothing out", text) == unused
+    shown = json.loads(report(tmp_path, capsys, {}, *options, "--format", "json"))
+    assert (shown["files_left_out"], shown["exclude_not_used"]) == (files, unused)
+
+
+def test_a_misspelled_exclude_is_said_with_a_baseline_and_never_controls_the_terminal(tmp_path, capsys):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    odd = "x\n::error::\x1b[31m"
+    main([str(tmp_path), "--exclude", odd, "--write-baseline", str(tmp_path / "known.json")])
+    said = capsys.readouterr().err
+    assert "left nothing out" in said and "\x1b" not in said and said.count("\n") == 1
+    assert "\x1b" not in report(tmp_path, capsys, {}, "--exclude", odd)

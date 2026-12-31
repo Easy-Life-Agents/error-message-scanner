@@ -110,6 +110,7 @@ For each problem, the report shows the code, says what goes wrong for people, an
 
         If anything goes wrong here, it looks as if nobody is told: this scanner found no message and
         nothing in the log.
+        Who gets it: nobody, as far as this scanner can see.
 
         How to fix it, one of these:
           • Write the error in the log, and say what the program was doing.
@@ -160,9 +161,9 @@ together step by step, is picked from a list, or when a name could mean two func
 
 Useful options:
 
-- `--where` lists every place an error is reported.
 - `--language PHP` checks one language. It may be repeated.
-- `--exclude '*/tests'` leaves out every folder named `tests`. It may be repeated.
+- `--exclude '*/tests'` leaves out every folder named `tests`. It may be repeated. The report says how much was left
+  out, and names a pattern that matched nothing.
 - `--format json` gives output for another program.
 - `--color never` leaves the color out. In a terminal the code looks as it does in the dark theme of VS Code. A file, a
   pipe, the log of a build (`CI` is set) and an older Windows console get plain text, and so does everything when
@@ -251,9 +252,9 @@ The code is only read, but it can be written to slow a scan down or to fool whoe
     ── Every error message ─────────────────────────────────────────────────────────────────────────────
 
       In src/ports.py:
-        line 12, good: raise ValueError  "The port {port} is not free, choose another"
-        line 20, with a problem: raise ValueError  "Failed"
-        line 31, could not be judged: raise ValueError  (Its text comes from a variable or another call, so it cannot be read here.)
+        line 12, good, for another part of the program: raise ValueError  "The port {port} is not free, choose another"
+        line 20, with a problem, for another part of the program: raise ValueError  "Failed"
+        line 31, could not be judged, for another part of the program: raise ValueError  (Its text comes from a variable or another call, so it cannot be read here.)
 
 Each finding also has a `suggested_message`: a better message as a whole, such as "The path {$path} is invalid. Check
 its value." It is made from the words and values in the code. When those do not tell enough it is empty, and
@@ -292,7 +293,8 @@ something failed, `trigger_error`, and the messages of validation constraints.
 | `catches`, `messages_not_judged` | How many places catch an error, and how many messages could not be judged. |
 | `not_checked` | The number of files in each language that is not read. |
 | `partly_read`, `problems` | Files that were read in part or not at all, and why. |
-| `folders_left_out`, `links_not_followed` | What was passed over. |
+| `folders_left_out`, `files_left_out`, `links_not_followed` | What was passed over. The files are those that `--exclude` left out. |
+| `exclude_not_used` | What was given with `--exclude` and matched nothing. |
 
 A finding:
 

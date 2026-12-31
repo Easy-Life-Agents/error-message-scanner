@@ -60,7 +60,7 @@ def test_the_report_says_the_same_with_and_without_color(tmp_path, capsys, monke
     if exact:
         monkeypatch.setenv("COLORTERM", "truecolor")
     write(tmp_path, files)
-    lists = ("--where", "--all-messages")
+    lists = ("--all-messages",)
     plain, colored = (report(tmp_path, capsys, *lists, "--color", choice) for choice in ("never", "always"))
     assert plain[1].startswith(tuple(f"━━ {pack.name} ━━━" for pack in PACKS))
     assert "\x1b" not in plain[1] and "\x1b[" in colored[1]

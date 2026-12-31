@@ -119,6 +119,10 @@ class ScanResult:
     problems: list[str] = field(default_factory=list)
     skipped_folders: list[str] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
+    # Files of code that `exclude` left out, how many of the folders above it did, and what of it matched nothing.
+    excluded_files: list[str] = field(default_factory=list)
+    excluded_folders: int = 0
+    unused_exclude: list[str] = field(default_factory=list)
 
     # How much room the names of what was not checked take, and how many did not fit.
     named: int = 0
@@ -430,14 +434,27 @@ def scan(
     until = time.monotonic() + seconds if seconds else None
     work: list[Job] = []
     exclude = exclude or []
+    used: set[str] = set()
 
     def left_out(shown: str) -> bool:
         # The slash lets `*/name` match at the top of the folder too.
-        return any(
-            fnmatch.fnmatch(name, pattern)
-            for p in exclude
-            for name, pattern in ((shown, p), (f"/{shown}", p), (shown, p.rstrip("/") + "/*"))
-        )
+        matched = [
+            p for p in exclude
+            if any(
+                fnmatch.fnmatch(name, pattern)
+                for name, pattern in ((shown, p), (f"/{shown}", p), (shown, p.rstrip("/") + "/*"))
+            )
+        ]
+        used.update(matched)
+        return bool(matched)
+
+    def leave_out(file: Path, shown: str) -> None:
+        try:
+            code = language_of(file, links=False) is not None
+        except OSError:  # error-scan: ok it is left out in any case, and its name says enough
+            code = file.suffix.lower() in BY_EXTENSION and not file.is_symlink()
+        if code:
+            result.name(result.excluded_files, shown)
 
     def cannot_open(error: OSError) -> None:
         folder = Path(error.filename)
@@ -473,6 +490,8 @@ def scan(
             if until is not None and time.monotonic() >= until:
                 why = "the time limit of the whole scan was over"
             if why:
+                # What was not listed could match as well.
+                used.update(exclude)
                 shown = shown_name(root if here == top else here.relative_to(top).as_posix())
                 result.name(result.problems, f"{shown}: this folder and those after it were not listed, {why}")
                 break
@@ -483,14 +502,17 @@ def scan(
             for name in sorted(folders):
                 shown = shown_name((here / name).relative_to(top).as_posix())
                 core = name == "core" and _is_drupal_core(here / name)
+                asked = left_out(shown)
                 if (here / name).is_symlink():
                     result.name(result.links, shown)
                 elif (
                     name.startswith(".")
                     or (name in SKIPPED_FOLDERS and not _is_java_package(top, here, name))
                     or core
-                    or left_out(shown)
                 ):
+                    result.name(result.skipped_folders, shown)
+                elif asked:
+                    result.excluded_folders += 1
                     result.name(result.skipped_folders, shown)
                 else:
                     kept.append(name)
@@ -500,6 +522,7 @@ def scan(
                 shown = shown_name(full.relative_to(top).as_posix())
                 suffix = full.suffix.lower()
                 if left_out(shown):
+                    leave_out(full, shown)
                     continue
                 try:
                     kind = os.lstat(full).st_mode
@@ -515,6 +538,7 @@ def scan(
                     continue
                 take(full, shown, here in drupal_roots)
 
+    result.unused_exclude = [p for p in dict.fromkeys(exclude) if p not in used]
     if any(job[2] for job in work):
         result.frameworks.append("Drupal")
     workers = jobs or min(4, os.cpu_count() or 1)

@@ -11,7 +11,7 @@ from itertools import groupby
 
 from .colors import LONGEST, Paint, columns
 from .model import CALLER, CONSOLE, GOOD, LOG, NOT_JUDGED, PROBLEM, SCREEN, SEVERITIES, Finding, MessageEntry
-from .scan import PLATFORM_LANGUAGE, UNKNOWN, Place, ScanResult
+from .scan import PLATFORM_LANGUAGE, UNKNOWN, ScanResult
 from .words import EXAMPLE, LEVELS, RULES, join
 
 # Raised when a key changes its name or meaning, so a program reading this can tell.
@@ -48,7 +48,7 @@ def clean(text: str, limit: int = LONGEST) -> str:
 
 
 def as_text(
-    result: ScanResult, findings: list[Finding], known: int, limit: int, where: bool, all_messages: bool = False,
+    result: ScanResult, findings: list[Finding], known: int, limit: int, all_messages: bool = False,
     paint: Paint | None = None,
 ) -> str:
     """One part for each language, the one with the most files first, then what is true of the whole scan."""
@@ -61,8 +61,6 @@ def as_text(
         mine = [f for f in findings if f.language == language]
         lines += [_bar(paint, "part", language, _count(len(mine), what)), ""]
         lines += _finding_list(mine, limit, what, paint)
-        if where:
-            lines += _place_list([p for p in result.places if p.language == language], paint)
         if all_messages:
             lines += _message_list([m for m in result.messages if m.language == language], paint)
         lines += _language_totals(result, language, files, mine, known, paint)
@@ -107,12 +105,7 @@ def _whole_scan(
             "have missed something there:"
         )
         lines += _some(result.partly_read)
-    if result.skipped_folders:
-        lines.append(
-            f"Not checked: {_count(len(result.skipped_folders), 'folder')}. The scanner leaves out hidden folders, "
-            "code of others such as vendor and node_modules, and what you name with --exclude. To see which, use "
-            "--format json."
-        )
+    lines += _left_out(result)
     if result.links:
         lines.append(
             f"{unchecked} {_count(len(result.links), 'link')} to a file or folder somewhere else. To check one, scan "
@@ -126,6 +119,29 @@ def _whole_scan(
     ]
     lines += [_not_read(name, count) for name, count in result.unchecked.most_common()]
     return lines
+
+
+def _left_out(result: ScanResult) -> list[str]:
+    """What was passed over on purpose, and what of --exclude did nothing."""
+    lines = []
+    if usual := len(result.skipped_folders) - result.excluded_folders:
+        lines.append(
+            f"Not checked: {_count(usual, 'folder')}. The scanner leaves out hidden folders and code of others, such "
+            "as vendor and node_modules. To see which, use --format json."
+        )
+    parts = ((result.excluded_folders, "folder"), (len(result.excluded_files), "file"))
+    if asked := [_count(number, what) for number, what in parts if number]:
+        lines.append(
+            f"Not checked: {join(asked, 'and')} that you left out with --exclude. To see which, use --format json."
+        )
+    return lines + [unused(pattern) for pattern in result.unused_exclude]
+
+
+def unused(pattern: str) -> str:
+    return (
+        f"NOTE: --exclude {clean(pattern, 80)} left nothing out. Check the spelling: it has to match the whole name, "
+        "and * stands for anything."
+    )
 
 
 def _finding_list(findings: list[Finding], limit: int, what: str, paint: Paint) -> list[str]:
@@ -154,13 +170,19 @@ def _finding(finding: Finding, paint: Paint) -> list[str]:
     lines += ["", *_code(finding, paint), "", *_problem(finding, paint.width)]
     if finding.written_line:
         lines.append(f"    The message is written in {clean(finding.written_path)}, line {finding.written_line}.")
-    if finding.goes_to and finding.rule != "raw-error-on-screen":
-        lines.append(f"    Who gets it: {PLACES[finding.goes_to]}.")
+    lines.append(f"    Who gets it: {_who(finding)}.")
     lines += ["", *_fix(finding, paint)]
     better = finding.suggested_message
     if ("{" in better and better in finding.suggestion) or (finding.rule in GIVES_TEXT and "{" in finding.problem):
         lines.append(paint("quiet", VALUES))
     return lines
+
+
+def _who(finding: Finding) -> str:
+    if finding.goes_to:
+        return PLACES[finding.goes_to]
+    # The new error is raised, so it goes on to whatever called this.
+    return PLACES[CALLER] if finding.rule == "lost-cause" else "nobody, as far as this scanner can see"
 
 
 def _code(finding: Finding, paint: Paint) -> list[str]:
@@ -278,23 +300,16 @@ def _not_read(language: str, count: int) -> str:
     return f"Not checked: {_files(count, language)}. This scanner does not read {language} yet."
 
 
-# In both lists a word stands before the path. A file can be called "No problems found." or as a line of the report.
-def _place_list(places: list[Place], paint: Paint) -> list[str]:
-    lines = [_bar(paint, "file", "Every place that reports an error, and who gets the message"), ""]
-    for path, here in groupby(places, key=lambda place: place.path):
-        lines.append(f"  In {paint('bold', clean(path))}:")
-        lines += [f"    line {place.line}: {clean(place.call, 80)}, for {PLACES[place.goes_to]}" for place in here]
-        lines.append("")
-    return [*lines, ""] if places else []
-
-
+# A word stands before the path, as a file can be called "No problems found." or as a line of the report.
 def _message_list(messages: list[MessageEntry], paint: Paint) -> list[str]:
     lines = [_bar(paint, "file", "Every error message"), ""]
     for path, here in groupby(messages, key=lambda message: message.path):
         lines.append(f"  In {paint('bold', clean(path))}:")
         for message in here:
             text = f'"{clean(message.text)}"' if message.text else f"({message.reason or 'no text'})"
-            lines.append(f"    line {message.line}, {STATUSES[message.status]}: {clean(message.call, 80)}  {text}")
+            who = PLACES[message.goes_to].partition(",")[0]
+            call = clean(message.call, 80)
+            lines.append(f"    line {message.line}, {STATUSES[message.status]}, for {who}: {call}  {text}")
         lines.append("")
     return [*lines, ""] if messages else []
 
@@ -338,6 +353,8 @@ def as_json(result: ScanResult, findings: list[Finding], known: int, all_message
             "not_checked": dict(result.unchecked),
             "partly_read": result.partly_read,
             "folders_left_out": result.skipped_folders,
+            "files_left_out": result.excluded_files,
+            "exclude_not_used": result.unused_exclude,
             "links_not_followed": result.links,
             "problems": result.problems,
         },
