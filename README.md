@@ -161,6 +161,8 @@ package.
 It never guesses. A message stays `not-judged` when its text comes from a database, a server or a person, is put
 together step by step, is picked from a list, or when a name could mean two functions or classes.
 
+![The help in a terminal, with every option and what it does](https://raw.githubusercontent.com/Easy-Life-Agents/error-message-scanner/main/images/help.png)
+
 Useful options:
 
 - `--language PHP` checks one language. It may be repeated.
