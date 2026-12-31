@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -21,15 +20,27 @@ MOST_SECONDS = 120
 OF_A_HOOK = {
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR", "GIT_NAMESPACE",
 }
-ENTRY = re.compile(rb"\d+ blob ([0-9a-f]+)\t(.+)", re.DOTALL)
+ENTRY = re.compile(rb"\d+ (blob|commit) ([0-9a-f]+)\t(.+)", re.DOTALL)
+# Repositories inside each other that are looked into.
+MOST_INSIDE = 10
 
 
 class ChangedError(Exception):
     """The files of a commit could not be listed."""
 
 
+def _program() -> str | None:
+    """Git, from the folders of the PATH alone. Windows would look in the current folder first."""
+    name = "git.exe" if os.name == "nt" else "git"
+    for folder in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        program = os.path.join(folder, name)
+        if os.path.isabs(folder) and os.path.isfile(program) and os.access(program, os.X_OK):
+            return program
+    return None
+
+
 def _git(folder: Path, *arguments: str) -> bytes:
-    program = shutil.which("git")
+    program = _program()
     if program is None:
         raise ChangedError("--changed-since needs the program git, which is not installed or not in the PATH.")
     if Path(program).resolve().is_relative_to(folder):
@@ -69,9 +80,24 @@ def files_at(folder: Path, commit: str) -> dict[str, str]:
             f"There is no commit, branch or tag called {commit!r} here. A build server often fetches only the last "
             "commit, and then has to be told to fetch the others."
         ) from error
-    listed = _git(folder, "ls-tree", "-r", "-z", name)
-    found = (ENTRY.fullmatch(entry) for entry in listed.split(b"\0"))
-    return {shown_name(os.fsdecode(entry[2])): entry[1].decode() for entry in found if entry}
+    return _listed(folder, name, "", 0)
+
+
+def _listed(folder: Path, commit: str, above: str, depth: int) -> dict[str, str]:
+    files: dict[str, str] = {}
+    for entry in _git(folder, "ls-tree", "-r", "-z", commit).split(b"\0"):
+        found = ENTRY.fullmatch(entry)
+        if found is None:
+            continue
+        kind, name, path = found[1], found[2].decode(), os.fsdecode(found[3])
+        if kind == b"blob":
+            files[shown_name(above + path)] = name
+            continue
+        # A repository inside this one has files of its own, when it was fetched.
+        inside = folder / path
+        if depth < MOST_INSIDE and (inside / ".git").exists() and not inside.is_symlink():
+            files |= _listed(inside, name, f"{above}{path}/", depth + 1)
+    return files
 
 
 def is_changed(full: str, name: str | None, most: int) -> bool:

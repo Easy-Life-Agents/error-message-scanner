@@ -380,8 +380,18 @@ def _keep_what_is_looked_for(result: FileResult, search: Search) -> None:
         written = search.lines(one.written_path).get(one.written_line, []) if one.written_line else []
         return list(dict.fromkeys([*found, *written]))
 
+    for text in result.texts:
+        text.hits = search.hits(text.text)
+    result.texts = [text for text in result.texts if text.hits]
     for one in result.messages:
         one.hits = search.hits(one.text) if one.text else []
+        # What is judged of a text can be less than all of it, and a text in the same call was reported with it.
+        known, last = {hit.looked_for for hit in one.hits}, one.line + one.source.count("\n")
+        for text in result.texts:
+            if one.line <= text.line <= last and text.source.strip() in one.source:
+                new = [hit for hit in text.hits if hit.looked_for not in known]
+                known |= {hit.looked_for for hit in new}
+                one.hits += new
         one.hits += [Hit(place, PLACE, 0) for place in places(one)]
     result.messages = [one for one in result.messages if one.hits]
     about = {name for one in result.messages for name in one.findings}
@@ -389,6 +399,15 @@ def _keep_what_is_looked_for(result: FileResult, search: Search) -> None:
     for text in result.texts:
         text.hits = search.hits(text.text, LEAST_WORDS_PLAIN)
     result.texts = [text for text in result.texts if text.hits]
+
+
+def _only_written_in(file: FileResult, paths: set[str]) -> FileResult:
+    """The same with only what is about a text written in one of these files."""
+    messages = [one for one in file.messages if one.written_path in paths]
+    return FileResult(
+        file.path, file.language, [one for one in file.findings if one.written_path in paths], messages=messages,
+        statuses=Counter(one.status for one in messages),
+    )
 
 
 def _size(result: FileResult) -> int:
@@ -494,7 +513,11 @@ def _calls_in(job: Job, names: frozenset[str], apart: bool) -> FileResult:
         if not apart:
             any_of = b"|".join(re.escape(name.encode()) for name in sorted(names))
             # A shell calls a function by its name alone.
-            end = rb"(?![\w-])" if pack.rule_pack == "shell" else rb"\s{0,20}\("
+            end = {
+                "shell": rb"(?![\w-])",
+                # Also `load?.(id)` and `load<Order>(id)`.
+                "javascript": rb"\s{0,20}(?:\(|\?\.\s{0,9}[(<]|<)",
+            }.get(pack.rule_pack, rb"\s{0,20}\(")
             found = re.findall(rb"(?<!\w)(" + any_of + rb")" + end, source)
             return FileResult(shown, language, named=Counter(name.decode() for name in found))
         rules = replace(_rules((pack.rule_pack,)), path=shown, calls_to=names)
@@ -786,6 +809,9 @@ def scan(
     read_as = {job[1]: job for job in work}
     if no_room:
         result.problems.append("There was no room to list the files every message passes through")
+    changed = {
+        path for path, job in read_as.items() if is_changed(job[0], before.get(path), MAX_BYTES)
+    } if changed_since else set()
     for file in files:
         if file.problem:
             result.name(result.problems, file.problem)
@@ -793,9 +819,12 @@ def scan(
         if file.not_kept:
             result.not_kept += 1
             result.why_not_kept = file.not_kept
-        if changed_since and not is_changed(read_as[file.path][0], before.get(file.path), MAX_BYTES):
-            result.unchanged += 1
-            continue
+        if changed_since and file.path not in changed:
+            # A text that was changed can be reported by a file that was not.
+            file = _only_written_in(file, changed)
+            if not (file.findings or file.messages):
+                result.unchanged += 1
+                continue
         result.languages[file.language] += 1
         result.findings += file.findings
         result.places += file.places

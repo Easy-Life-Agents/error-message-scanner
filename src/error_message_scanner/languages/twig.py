@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from ..model import SCREEN, FileFacts, Function, Handler, Message, Report, Suppression
 from ..rules import Rules
-from ..search import MOST, Search, texts_on_line
+from ..search import Search
 from ..words import MISSING_TEMPLATE
 from .base import ACCEPT, PLACEHOLDER, LanguagePack
 from .javascript import JavaScriptPack
@@ -80,7 +80,7 @@ HOLDS_MESSAGE = re.compile(
 )
 # A reason given in an HTML comment.
 HTML_REASON = re.compile(r"<!--\s*+(error-scan:\s*+ok\b[^\n]{0,500}?)-->", re.IGNORECASE)
-REMARK = re.compile(r"<!--.*?(?:-->|\Z)|\{#.*?(?:#\}|\Z)", re.DOTALL)
+REMARK = re.compile(r"<!--.*?(?:-->|\Z)|\{#(?:(?!\{#).)*?#\}", re.DOTALL)
 # Twig that writes code of its own into a script. It is kept there as a comment.
 WRITES_CODE = {"include", "block", "embed"}
 BRANCHES = {"if", "for"}
@@ -439,9 +439,7 @@ class Template:
     def _look_for(self, search: Search) -> None:
         """Notes the lines that hold a text somebody looks for. A page has text without a mark around it."""
         shown = REMARK.sub(lambda remark: "\n" * remark.group().count("\n"), self.source)
-        for line, code in enumerate(shown.split("\n"), 1):
-            for text in texts_on_line(code[:MOST]):
-                self.facts.note_text(search, line, text, code.strip(), "")
+        self.facts.note_page(search, shown)
 
     def _read_scripts(self, pack: JavaScriptPack, rules: Rules) -> None:
         """Reads every script in one go, each on its own lines."""

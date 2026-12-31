@@ -62,7 +62,7 @@ class ShellPack(LanguagePack):
     function_types = frozenset({"function_definition"})
     nesting_types = frozenset({"command_substitution", "subshell", "compound_statement", "string"})
 
-    text_types = frozenset({"string", "raw_string", "ansi_c_string"})
+    text_types = frozenset({"string", "raw_string", "ansi_c_string", "heredoc_body"})
 
     def grammar(self, extension: str = "") -> object:
         return tree_sitter_bash.language()
@@ -309,7 +309,9 @@ class ShellPack(LanguagePack):
                 message.add_literal(" ")
 
     def fill_message(self, node: Node, message: Message, rules: Rules | None, depth: int = 0) -> None:
-        if node.type == "string":
+        if node.type == "heredoc_body":
+            self._fill_quoted(node, message, 0, 0)
+        elif node.type == "string":
             self._fill_quoted(node, message, 1, 1)
         elif node.type == "raw_string":
             self._add_text(text_of(node)[1:-1], message)
@@ -336,7 +338,8 @@ class ShellPack(LanguagePack):
 
     @staticmethod
     def _add_text(text: str, message: Message) -> None:
-        message.add_literal(FORMATS.sub(" ", ESCAPES.sub(" ", text)))
+        text = ESCAPES.sub(" ", text)
+        message.add_literal(text if message.with_signs else FORMATS.sub(" ", text))
 
     @staticmethod
     def _add_value(node: Node, message: Message) -> None:

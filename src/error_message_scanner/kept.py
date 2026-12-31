@@ -70,7 +70,8 @@ def _this_scanner() -> str:
     for name, module in sorted(sys.modules.items()):
         place = getattr(module, "__file__", None)
         if name.startswith("tree_sitter") and place and not place.endswith(".py"):
-            found.update(f"{name} {os.stat(place).st_size} {os.stat(place).st_mtime_ns}".encode())
+            # Not its time, which is another one after each install.
+            found.update(Path(place).read_bytes())
     return found.hexdigest()
 
 
@@ -87,6 +88,8 @@ class Kept:
         folder = given / FOLDER
         try:
             given.mkdir(mode=0o700, exist_ok=True)
+            # The real path, as a file is only read when it is where its path says.
+            folder = given.resolve() / FOLDER
             folder.mkdir(mode=0o700, exist_ok=True)
             there = os.lstat(folder)
             if not stat.S_ISDIR(there.st_mode):

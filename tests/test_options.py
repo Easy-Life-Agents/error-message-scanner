@@ -4,10 +4,11 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
-from error_message_scanner import kept
+from error_message_scanner import changed, kept
 from error_message_scanner import scan as scan_module
 from error_message_scanner.cli import main
 from error_message_scanner.scan import scan
@@ -129,7 +130,54 @@ def test_no_program_that_the_repository_names_is_run(tmp_path, capsys):
     assert not ran.exists()
 
 
+def test_a_text_that_was_changed_is_reported_where_it_is_used(tmp_path, capsys):
+    put(tmp_path, {
+        "texts.py": "SAVE = 'Could not save invoice 4: the disk is full, try again'\n",
+        "pay.py": "from texts import SAVE\n\nraise OSError(SAVE)\n" + BAD,
+    })
+    commit(tmp_path)
+    put(tmp_path, {"texts.py": "SAVE = 'Failed now'\n"})
+    code, shown = ask(capsys, tmp_path, "--changed-since", "HEAD")
+    assert code == 1 and [(one["path"], one["line"], one["written_path"]) for one in shown["findings"]] == [
+        ("pay.py", 3, "texts.py")
+    ]
+
+
+def test_a_repository_inside_another_is_compared_as_well(tmp_path, capsys):
+    outer, inner = tmp_path / "outer", tmp_path / "inner"
+    put(inner, {"same.py": BAD, "edited.py": BAD})
+    commit(inner)
+    put(outer, {"a.py": "x = 1\n"})
+    commit(outer)
+    git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(inner), "libs/shop")
+    commit(outer)
+    assert paths(ask(capsys, outer, "--changed-since", "HEAD")[1]) == []
+    put(outer, {"libs/shop/edited.py": BAD * 2})
+    assert set(paths(ask(capsys, outer, "--changed-since", "HEAD")[1])) == {"libs/shop/edited.py"}
+
+
+def test_a_program_in_the_current_folder_is_not_run(tmp_path, monkeypatch):
+    put(tmp_path, {"git": "#!/bin/sh\n", "git.exe": ""})
+    for file in ("git", "git.exe"):
+        (tmp_path / file).chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    for given in ("", ".", f".{os.pathsep}"):
+        monkeypatch.setenv("PATH", given)
+        assert changed._program() is None
+
+
 # --cache
+
+def test_a_cache_given_from_the_current_folder_is_used(tmp_path, capsys, monkeypatch):
+    put(tmp_path, {"code/a.py": BAD, "real/x": ""})
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    monkeypatch.chdir(tmp_path)
+    for name in ("cache", "link"):
+        scan(tmp_path / "code", cache=Path(name))
+        with monkeypatch.context() as patched:
+            patched.setattr(scan_module, "_scan_once", None)
+            assert len(scan(tmp_path / "code", cache=Path(name)).findings) == 1
+
 
 def test_a_second_scan_gives_the_same_and_reads_nothing_again(tmp_path, capsys, monkeypatch):
     code, cache = tmp_path / "code", tmp_path / "cache"

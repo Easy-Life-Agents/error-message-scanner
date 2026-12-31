@@ -116,12 +116,15 @@ def _inside(folder: Path, path: str) -> str | None:
 def _searches(folders: list[Path], texts: list[str], places: list[tuple[str, int]]) -> list[Search]:
     """What to look for in each folder. A file that is really in one of them is not looked for in the others."""
     wanted: list[list[tuple[int, str, int]]] = [[] for _ in folders]
+    real: list[set[str]] = [set() for _ in folders]
     for number, (path, line) in enumerate(places, len(texts)):
         there = [_inside(folder, path) for folder in folders]
-        for mine, name in zip(wanted, there, strict=True):
+        for mine, sure, name in zip(wanted, real, there, strict=True):
             if name is not None or not any(there):
                 mine.append((number, name or path, line))
-    return [Search(tuple(texts), tuple(mine)) for mine in wanted]
+                if name is not None:
+                    sure.add(name)
+    return [Search(tuple(texts), tuple(mine), frozenset(sure)) for mine, sure in zip(wanted, real, strict=True)]
 
 
 def look(
@@ -134,7 +137,8 @@ def look(
     """
     until = time.monotonic() + seconds if seconds else None
     results = []
-    for folder, search in zip(folders, _searches(folders, texts, places), strict=True):
+    searches = _searches(folders, texts, places)
+    for folder, search in zip(folders, searches, strict=True):
         # One that is out of time still names what it did not reach.
         results.append(scan(folder, search, max(0.001, until - time.monotonic()) if until is not None else 0))
     shown = [str(folder) for folder in folders]
@@ -154,14 +158,23 @@ def look(
     for number in range(len(answer.looked_for)):
         if not answer.totals[number]:
             place = number - len(texts)
-            answer.notes[number] = NOT_FOUND if place < 0 else _why_no_line(places[place], results)
+            answer.notes[number] = NOT_FOUND if place < 0 else _why_no_line(number, places[place], searches, results)
     _add_callers(answer, until)
     return answer
 
 
-def _why_no_line(place: tuple[str, int], results: list[ScanResult]) -> str:
+def _why_no_line(
+    number: int, place: tuple[str, int], searches: list[Search], results: list[ScanResult]
+) -> str:
     path, line = place
-    if any(same_file(path, [job[1] for job in result.jobs]) for result in results):
+    real = [name for search in searches for at, name, _ in search.places if at == number and name in search.real]
+    read = [job[1] for result in results for job in result.jobs]
+    if real and real[0] not in read:
+        return (
+            "The file is there and was not read. It can be in a folder that is left out, such as vendor, or in a "
+            "language that is not read. Give its own folder as the one to scan."
+        )
+    if real or same_file(path, read):
         return f"The file is there and it has no line {line}. It may have changed since the message was written."
     return (
         "No file that was read has this path. The report ends with what was not checked. To look in code of others, "
@@ -191,12 +204,13 @@ def _in_file(folder: str, file: FileResult, texts: int) -> Iterator[Found]:
                 covered[hit.looked_for].append((entry.written_line, entry.written_line))
             yield Found(MESSAGE, hit.match, hit.looked_for, folder, hit.score, short, mine)
 
-    def is_covered(looked_for: int, line: int) -> bool:
-        return any(first <= line <= last for first, last in covered[looked_for])
+    def is_covered(looked_for: int, begin: int, end: int = 0) -> bool:
+        return any(first <= max(begin, end) and begin <= last for first, last in covered[looked_for])
 
     for text in file.texts:
         for hit in text.hits:
-            if not is_covered(hit.looked_for, text.line):
+            # A line of a longer text comes before the whole of it, and says better where it is.
+            if not is_covered(hit.looked_for, text.line, text.line + text.source.count("\n")):
                 about = _entry(file, text.line, text.function, text.source, text.text)
                 covered[hit.looked_for].append((text.line, text.line))
                 yield Found(TEXT, hit.match, hit.looked_for, folder, hit.score, about)

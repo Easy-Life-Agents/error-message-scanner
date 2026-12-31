@@ -43,6 +43,18 @@ def fits(seen, text):
     ("Could not save the order", "Could not", PART),
     ("The order", "order", None),
     ("not sent was Order 12", "Order {id} was not sent", None),
+    ("invoice 412: the database is locked", "Could not save invoice {id}: the database is locked", PART),
+    ("412: the database is locked", "Could not save invoice {id}: the database is locked", PART),
+    ("Could not save invoice 412: the data", "Could not save invoice {id}: the data is gone", PART),
+    ("Could not save invoice 412: the", "Could not save invoice {id}: the database is locked", PART),
+    ("the order of the day was a long one and nothing else happened", "Could not load the order of the day", None),
+    ("app.js:4 Expected '{' after the class name", "Expected '{' after the class name", PART),
+    ("Could not charge 1,200 cents to the card", "Could not charge %,d cents to the card", PART),
+    ("The disk ab     is full now", "The disk %-6s is full now", PART),
+    ("10:02 Could not save the order", "Could not save the order\\n", PART),
+    ("Can\u2019t save the order", "Can\\u2019t save the order", EXACT),
+    ("Can't save the order", "Can t save the order", EXACT),
+    ("x" * 3000 + " Could not save invoice 412", "Could not save invoice {id}", PART),
 ])
 def test_a_text_fits_with_other_values_in_it(seen, text, match):
     assert fits(seen, text) == match
@@ -231,3 +243,52 @@ def test_many_texts_against_many_searches_end_soon(tmp_path, capsys, monkeypatch
     lines = b"".join(b"the word %d of another list\n" % n for n in range(find.MOST_LOOKED_FOR))
     monkeypatch.setattr("sys.stdin", Given(lines))
     assert ask(capsys, tmp_path, "--find", "-")["problems"] == []
+
+
+@pytest.mark.parametrize("name, code, seen, line", [
+    ("a.py", "import sys\nsys.stderr.write('Can\\'t save the order\\n')\n", "10:02 Can't save the order", 2),
+    ("a.js", "throw new Error('Can\\'t save the order')\n", "Error: Can't save the order", 1),
+    ("a.java", "class A { void f() { throw new RuntimeException(\"Can't \\\"save\\\" the order\"); } }\n",
+     "Can't \"save\" the order", 1),
+    ("a.jsx", "const A = () => (\n  <p>Order {id} isn&rsquo;t here\n    any more</p>\n)\n",
+     "Order 4 isn\u2019t here any more", 2),
+    ("a.jsx", "const A = () => <div><b>x</b><p>Your orders are gone</p></div>\n", "Your orders are gone", 1),
+    ("a.php", "<h1>Shop</h1>\n<?php if ($a): ?>\n<p>Order <?= $id ?> is not here</p>\n<?php endif; ?>\n",
+     "Order 4 is not here", 3),
+    ("a.php", "<?php\n$a = <<<X\nfirst line\nThe order {$id} is not here\nX;\n",
+     "The order 4 is not here", 4),
+    ("a.sh", "printf 'Could not copy %s to the backup\\n' \"$file\" >&2\n",
+     "Could not copy a.txt to the backup", 1),
+    ("a.sh", "cat <<X >&2\nfirst line\nCould not copy $a to the backup\nX\n",
+     "Could not copy a.txt to the backup", None),
+    ("a.svelte", "{#if empty}\n<p>There is nothing in your cart yet</p>\n{/if}\n",
+     "There is nothing in your cart yet", 2),
+    ("a.html", "<style>@media print{#nav{display:none}}</style>\n"
+     "<p>We can&rsquo;t find it <b>{{ x }}</b> today or ever</p>\n",
+     "We can\u2019t find it here today or ever", 2),
+])
+def test_what_a_person_saw_is_found_however_the_code_writes_it(tmp_path, capsys, name, code, seen, line):
+    put(tmp_path, {name: code})
+    found = ask(capsys, tmp_path, "--find", seen)["found"]
+    assert len(found) == 1 and line in (None, found[0]["line"]), found
+
+
+def test_a_script_says_that_its_message_is_one(tmp_path, capsys):
+    put(tmp_path, {"a.sh": "printf 'Could not copy %s to the backup\\n' \"$file\" >&2\nexit 1\n"})
+    one, = ask(capsys, tmp_path, "--find", "Could not copy a.txt to the backup")["found"]
+    assert one["kind"] == "message"
+
+
+def test_a_file_that_is_there_and_was_not_read_is_not_mixed_up_with_another(tmp_path, capsys):
+    put(tmp_path, {"src/Order.php": "<?php\nf();\n", "vendor/acme/src/Order.php": "<?php\ng();\n"})
+    shown = ask(capsys, tmp_path, "--find-at", "vendor/acme/src/Order.php:2")
+    assert shown["found"] == [] and "was not read" in shown["looked_for"][0]["note"]
+
+
+def test_calls_that_are_written_in_other_ways(tmp_path, capsys):
+    put(tmp_path, {
+        "a.ts": "export function load(id: string) { throw new Error('The order is gone') }\n",
+        "b.ts": "function one() { load<Order>(id) }\n", "c.ts": "function two() { api.load?.(id) }\n",
+    })
+    one, = ask(capsys, tmp_path, "--find", "The order is gone")["found"]
+    assert [(call["path"], call["function"]) for call in one["called_from"]] == [("b.ts", "one"), ("c.ts", "two")]

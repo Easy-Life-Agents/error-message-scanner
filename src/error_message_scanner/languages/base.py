@@ -307,6 +307,9 @@ class LanguagePack:
         Follower(self, facts, rules).run()
         return facts
 
+    # Text between tags in the code itself.
+    markup_types: frozenset[str] = frozenset()
+
     @property
     def text_types(self) -> frozenset[str]:
         return self.string_types
@@ -322,7 +325,7 @@ class LanguagePack:
             return
         around = state.above.node if state.above is not None else None
         joined = self._joins(node)
-        if not joined and node.type not in self.text_types:
+        if not joined and node.type not in self.text_types and node.type not in self.markup_types:
             return
         # A part of a text that was read as a whole, or a text on a line of its own, which is a remark in Python.
         if around is not None and (around.type in self.text_types or self._joins(around)):
@@ -330,9 +333,14 @@ class LanguagePack:
         if around is not None and around.type == "expression_statement":
             return
         message = Message()
-        self.fill_message(node, message, state.rules)
+        message.with_signs = True
+        self.fill_searched(node, message, state.rules)
         if message.literal.strip():
             facts.note_text(search, line_of(node), message.text, text_of(node), name)
+
+    def fill_searched(self, node: Node, message: Message, rules: Rules) -> None:
+        """Adds what a person can see of a text, which may be more than what is judged."""
+        self.fill_message(node, message, rules)
 
     @staticmethod
     def _joins(node: Node) -> bool:

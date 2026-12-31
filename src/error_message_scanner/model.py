@@ -7,7 +7,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING
 
 from .linked import Key, Links, Step
-from .search import LEAST_WORDS_PLAIN, MOST, WORD
+from .search import MOST, WORD, texts_on_line
 
 if TYPE_CHECKING:
     from tree_sitter import Node
@@ -41,6 +41,8 @@ class Message:
         self._text: list[str] = []
         self._literal: list[str] = []
         self.values: list[str] = []
+        # True to keep the signs that stand for a value, such as `%s` in a script.
+        self.with_signs = False
 
     @property
     def text(self) -> str:
@@ -258,6 +260,12 @@ class FileFacts:
 
     def note_text(self, search: Search, line: int, text: str, source: str, function: str) -> None:
         """Notes a text that is no error message when somebody looks for it."""
+        lines = [part for part in text.split("\n") if part.strip()] if "\n" in text else []
+        if len(lines) > 1:
+            # One line of a longer text can be what somebody saw.
+            for number, part in enumerate(text.split("\n")):
+                if part.strip():
+                    self.note_text(search, line + number, part, part.strip(), function)
         text, source = text[:MOST], source[:MOST]
         if search.everything:
             self.texts_size += len(text) + len(source) + RECORD_SIZE // 10
@@ -265,9 +273,15 @@ class FileFacts:
             if not self.texts_full and WORD.search(text):
                 self.texts.append(PlainText(line, text, source, function, []))
             return
-        hits = search.hits(text, LEAST_WORDS_PLAIN)
+        hits = search.hits(text)
         if hits and self.has_room(len(source)):
             self.texts.append(PlainText(line, text, source, function, hits))
+
+    def note_page(self, search: Search, source: str) -> None:
+        """Notes the texts of a page, which stand in it without a mark around them."""
+        for line, code in enumerate(source.split("\n"), 1):
+            for text in texts_on_line(code[:MOST]) if code.strip() else ():
+                self.note_text(search, line, text, code.strip(), "")
 
     def has_room(self, size: int) -> bool:
         """Counts one more record. Nested code repeats the text inside it, so a small file can ask for gigabytes."""

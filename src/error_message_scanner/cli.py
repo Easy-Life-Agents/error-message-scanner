@@ -16,7 +16,7 @@ from .find import MOST_LOOKED_FOR, look, place_of
 from .kept import KeptError
 from .model import SEVERITIES
 from .scan import BY_NAME, MAX_SCAN_SECONDS, ScanResult, scan
-from .search import Search
+from .search import MOST_WANTED, Search
 from .workers import end_with_parent
 
 # What is read from another program, in bytes.
@@ -235,6 +235,8 @@ def _wanted(parser: _Parser, options: argparse.Namespace) -> tuple[list[str], li
             parser.error(f"--find-at needs a file and a line, as in src/order.php:42, and not {shown!r}")
         places.append(place)
     places = list(dict.fromkeys(places))
+    if any(len(text) > MOST_WANTED for text in texts):
+        parser.error(f"A text to look for can have {MOST_WANTED:,} characters. Give the part with the message.")
     if not texts and not places:
         parser.error("--find was given no text to look for.")
     if len(texts) + len(places) > MOST_LOOKED_FOR:
