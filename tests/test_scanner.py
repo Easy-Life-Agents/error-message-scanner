@@ -221,7 +221,7 @@ def test_runs_as_a_command(tmp_path):
         check=False, timeout=60,
     )
     assert done.returncode == 1, done.stderr
-    assert "a.py, line 1   IMPORTANT   Message that says too little (vague-message)" in done.stdout
+    assert "  IMPORTANT  Message that says too little  line 1, vague-message" in done.stdout
 
 
 @pytest.mark.parametrize(

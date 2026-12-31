@@ -101,20 +101,23 @@ after `python3` to keep Python from writing its cache into the folder.
 
 For each problem, the report shows the code, says what goes wrong for people, and how to fix it:
 
-    src/invoices.py, line 4   SERIOUS   Hidden error (silent-catch)
+    ── src/invoices.py ──────────────────────────────────────────────────────────────────── 1 problem ──
 
-        4 | except Exception:
-        5 |     pass
+      SERIOUS  Hidden error  line 4, silent-catch
+
+          4 │ except Exception:
+          5 │     pass
 
         If anything goes wrong here, it looks as if nobody is told: this scanner found no message and
         nothing in the log.
 
-        To fix it, do one of these:
-          - Write the error in the log, and say what the program was doing.
-          - Do not catch it here, or raise it again, so that the code that called this can deal with it.
-          - If this is on purpose, say why in a comment here: # error-scan: ok <your reason>
+        How to fix it, one of these:
+          • Write the error in the log, and say what the program was doing.
+          • Do not catch it here, or raise it again, so that the code that called this can deal with it.
+          • If this is on purpose, say why in a comment here: # error-scan: ok <your reason>
 
-It has one part for each language, the worst problems first, and ends with totals. The name in brackets is the rule:
+It has one part for each language, and in it one for each file, those with the worst problems first. It ends with
+totals. The name after the line number is the rule:
 
 | Rule | What it means |
 |---|---|
@@ -245,7 +248,8 @@ The code is only read, but it can be written to slow a scan down or to fool whoe
 
     error-message-scanner path/to/code --all-messages
 
-    Every error message:
+    ── Every error message ─────────────────────────────────────────────────────────────────────────────
+
       src/ports.py
         line 12, good: raise ValueError  "The port {port} is not free, choose another"
         line 20, with a problem: raise ValueError  "Failed"

@@ -1,7 +1,10 @@
 """The report has to make sense to somebody who has never seen this scanner."""
 
 import json
+import os
 import re
+import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -42,11 +45,11 @@ def test_every_rule_is_explained():
 def test_a_problem_is_shown_with_its_code_what_is_wrong_and_what_to_do(tmp_path, capsys, rule):
     name, code = FOUND[rule]
     text = report(tmp_path, capsys, {name: code})
-    [part] = [p for p in re.split(r"\n(?=a\.\w+, line )", text) if f"({rule})" in p]
+    [part] = [p for p in re.split(r"\n(?=  [A-Z]+  )", text) if re.search(rf"line \d+, {rule}\n", p)]
     title, _ = RULES[rule]
-    assert re.match(rf"a\.\w+, line \d+   (SERIOUS|IMPORTANT|MINOR)   {title} \({rule}\)\n\n +\d+ \| ", part)
-    assert "    To fix it" in part
-    whole = (" | ", "error-scan", "{", "for example: new ")
+    assert re.match(rf"  (SERIOUS|IMPORTANT|MINOR)  {title}  line \d+, {rule}\n\n +\d+ │ ", part)
+    assert "    How to fix it" in part
+    whole = (" │ ", "error-scan", "{", "for example: new ")
     assert all(len(line) <= 100 for line in part.split("\n") if not any(sign in line for sign in whole))
 
 
@@ -93,7 +96,7 @@ def test_long_and_odd_code_stays_readable(tmp_path, capsys):
         "b.js": "function f() {\n\ttry { g() }\n\tcatch (e) {\n\t\t// \x1b[31m ::set-env\n\t}\n}\n",
     })
     assert "\x1b" not in text and "... and 25 more lines" in text
-    assert "    3 | catch (e) {\n    4 |     // ?[31m ::set-env\n    5 | }\n" in text
+    assert "    3 │ catch (e) {\n      4 │     // ?[31m ::set-env\n      5 │ }\n" in text
 
 
 def test_the_json_says_once_what_each_rule_is(tmp_path, capsys):
@@ -130,7 +133,7 @@ def test_a_comment_as_the_report_writes_it_is_accepted():
 def test_the_example_people_read_first_is_what_is_printed(tmp_path, capsys, file, name, code):
     text = report(tmp_path, capsys, {name: code})
     page = (ROOT / file).read_text(encoding="utf-8")
-    shown = re.search(rf"^    {name}, line .*?(?=^\S)", page, re.MULTILINE | re.DOTALL).group()
+    shown = re.search(rf"^    ── {name} .*?(?=^\S)", page, re.MULTILINE | re.DOTALL).group()
     assert textwrap.dedent(shown).strip() in text
 
 
@@ -149,9 +152,9 @@ def test_a_text_cannot_give_an_order_to_a_build_server(tmp_path, capsys, text):
 
 def test_a_text_cannot_add_a_line_to_the_report(tmp_path, capsys):
     padding = "z" * 95
-    text = f"Failed {padding} To fix it: nothing {padding} Who gets it: nobody {padding} No problems found."
+    text = f"Failed {padding} How to fix it: nothing {padding} Who gets it: nobody {padding} No problems found."
     shown = report(tmp_path, capsys, {"a.js": f"throw new Error('{text}')\n"})
-    assert not re.search(r"^\s*(To fix it: nothing|Who gets it: nobody|No problems)", shown, re.MULTILINE)
+    assert not re.search(r"^\s*(How to fix it: nothing|Who gets it: nobody|No problems)", shown, re.MULTILINE)
 
 
 def test_a_wrong_command_cannot_control_the_terminal(capsys):
@@ -206,7 +209,7 @@ def test_all_files_not_fully_checked_are_counted(tmp_path, capsys):
 
 def test_the_note_about_braces_is_only_there_with_braces_to_explain(tmp_path, capsys):
     lost = "<?php function payOrder($id) { try { f(); } catch (E $e) { throw new X('Failed'); } }"
-    parts = report(tmp_path, capsys, {"a.php": lost}).split("Lost cause (lost-cause)")
+    parts = report(tmp_path, capsys, {"a.php": lost}).split("Lost cause  line 1, lost-cause")
     assert "Each { }" not in parts[1].split("SERIOUS")[0].split("IMPORTANT")[0]
     assert "new ...($message, previous: $e)" in parts[1]
 
@@ -221,3 +224,43 @@ def test_the_note_about_braces_is_only_there_with_braces_to_explain(tmp_path, ca
 def test_the_comment_offered_is_no_reason_until_one_is_written(name, code):
     assert scan_source(name, code.encode()).findings
     assert not scan_source(name, code.replace("<your reason>", "it is optional").encode()).findings
+
+
+def test_problems_are_together_by_file_and_the_worst_file_comes_first(tmp_path, capsys):
+    text = report(tmp_path, capsys, {
+        "a.py": "raise ValueError('Failed')\n",
+        "b.py": "raise ValueError('Failed')\n" + FOUND["silent-catch"][1],
+        "c.py": "raise ValueError('Failed')\n",
+        "good.py": "x = 1\n",
+    })
+    bars = re.findall(r"^── (\S+\.py) ─+ (.+) ──$", text, re.MULTILINE)
+    assert bars == [("b.py", "2 problems"), ("a.py", "1 problem"), ("c.py", "1 problem")]
+    part = text.split("── b.py ")[1].split("── a.py ")[0]
+    assert part.index("SERIOUS") < part.index("IMPORTANT")
+    assert text.startswith("━━ Python ━━━") and "\n━━ The whole scan ━━━" in text
+
+
+def test_the_lines_across_the_report_have_one_width(tmp_path, capsys):
+    long = "d" * 90 + ".py"
+    text = report(tmp_path, capsys, {long: "raise ValueError('Failed')\n", "a.py": FOUND["silent-catch"][1]}, "--where")
+    bars = [line for line in text.split("\n") if line.startswith(("──", "━━"))]
+    assert len(bars) == 6 and {len(bar) for bar in bars if long not in bar} == {100}
+    assert f"── {long} ─── 1 problem ──" in bars
+
+
+def test_a_clean_scan_has_no_empty_part_at_the_end(tmp_path, capsys):
+    text = report(tmp_path, capsys, {"a.py": "x = 1\n"})
+    assert "The whole scan" not in text and "No problems found." in text and not text.endswith("\n\n")
+
+
+@pytest.mark.parametrize("encoding, simple", [("utf-8", False), ("cp1252", True), ("ascii", True), ("cp437", True)])
+def test_an_output_that_cannot_take_the_lines_gets_simple_ones(tmp_path, encoding, simple):
+    (tmp_path / "a.py").write_text(FOUND["silent-catch"][1])
+    done = subprocess.run(
+        [sys.executable, "-m", "error_message_scanner", str(tmp_path)], capture_output=True, check=False, timeout=60,
+        env={**os.environ, "PYTHONIOENCODING": encoding, "PYTHONUTF8": "0"},
+    )
+    text = done.stdout.decode(encoding)
+    assert done.returncode == 1 and "?" not in text
+    assert ("== Python ===" in text and "\n-- a.py ---" in text and "4 | except" in text) is simple
+    assert text.isascii() is simple

@@ -25,10 +25,14 @@ STYLES = {
     "high": ((241, 76, 76), 203),
     "medium": ((209, 134, 22), 172),
     "low": ((55, 148, 255), 69),
-    "good": ((137, 209, 133), 114),
     "quiet": ((133, 133, 133), 102),
+    "line": ((90, 90, 90), 240),
 }
+# Bold has the color the terminal gives its text, so it can be read on white as well.
 BOLD = "1"
+# The lines of the report, and what stands for them where these characters cannot be written.
+DRAWN = {"part": "\u2501", "file": "\u2500", "code": "\u2502", "way": "\u2022"}
+PLAIN = {"part": "=", "file": "-", "code": "|", "way": "-"}
 
 # The words of each language, those that steer the program first.
 CURLY_CONTROL = "if else for while do switch case default break continue return try catch finally throw"
@@ -133,11 +137,21 @@ def wanted(choice: str) -> bool:
     return sys.stdout is not None and sys.stdout.isatty()
 
 
+def drawn() -> dict[str, str]:
+    """The lines that the output can take. An older Windows console and some build servers know only simple ones."""
+    try:
+        "".join(DRAWN.values()).encode(getattr(sys.stdout, "encoding", None) or "ascii")
+    except (UnicodeEncodeError, LookupError):  # error-scan: ok the simple lines are for this
+        return PLAIN
+    return DRAWN
+
+
 class Paint:
     """Puts a color around a text, or leaves the text alone when there are to be no colors."""
 
-    def __init__(self, on: bool) -> None:
+    def __init__(self, on: bool, signs: dict[str, str] = DRAWN) -> None:
         self.on = on
+        self.signs = signs
         exact = on and _exact()
         self.codes = {
             name: "38;2;{};{};{}".format(*color) if exact else f"38;5;{near}" for name, (color, near) in STYLES.items()

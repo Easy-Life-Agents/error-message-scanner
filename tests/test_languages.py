@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -30,14 +31,14 @@ def run_json(capsys, *arguments):
 
 def test_the_report_has_one_part_for_each_language(mixed, capsys):
     _, text = run(capsys, mixed, "--all-messages", "--where")
-    php, python = text.index("PHP\n===\n"), text.index("Python\n======\n")
+    php, python = text.index("━━ PHP ━━━"), text.index("━━ Python ━━━")
     assert php < python < text.index("All languages: 3 files checked. 5 problems found: 2 serious and 3 important.")
     for name in ("a.php", "b.php"):
         assert name in text[php:python]
         assert name not in text[python:]
     assert "c.py" not in text[php:python]
-    assert "PHP: 2 files checked\n    Platform rules used: Drupal\n" in text
-    assert "Python: 1 file checked\n    1 problem found: 1 important.\n" in text
+    assert re.search(r"── PHP: 2 files checked ─+\n\n    Platform rules used: Drupal\n", text)
+    assert re.search(r"── Python: 1 file checked ─+\n\n    1 problem found: 1 important\.\n", text)
     assert "    2 error messages:\n        1 with a problem\n        1 could not be judged\n" in text[python:]
     assert text.endswith("Not checked: 1 Ruby file. This scanner does not read Ruby yet.\n")
 
@@ -45,7 +46,8 @@ def test_the_report_has_one_part_for_each_language(mixed, capsys):
 def test_the_limit_is_for_each_language(mixed, capsys):
     _, text = run(capsys, mixed, "--limit", "1")
     assert "3 more not shown" in text
-    assert "c.py, line 1   IMPORTANT   Message that says too little (vague-message)" in text
+    assert "  IMPORTANT  Message that says too little  line 1, vague-message" in text
+    assert re.search(r"── a\.php ─+ 1 of 2 problems ──\n", text)
 
 
 def test_one_language_needs_no_total(tmp_path, capsys):

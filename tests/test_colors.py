@@ -62,7 +62,7 @@ def test_the_report_says_the_same_with_and_without_color(tmp_path, capsys, monke
     write(tmp_path, files)
     lists = ("--where", "--all-messages")
     plain, colored = (report(tmp_path, capsys, *lists, "--color", choice) for choice in ("never", "always"))
-    assert plain[1].startswith(tuple(f"{pack.name}\n===" for pack in PACKS))
+    assert plain[1].startswith(tuple(f"━━ {pack.name} ━━━" for pack in PACKS))
     assert "\x1b" not in plain[1] and "\x1b[" in colored[1]
     assert (plain[0], plain[1]) == (colored[0], CODES.sub("", colored[1]))
     # Only the codes of this scanner are there, and each line ends without a color.
@@ -190,22 +190,19 @@ def test_the_whole_report_has_its_colors(tmp_path, capsys, monkeypatch, setting,
         monkeypatch.setenv(setting, value)
     write(tmp_path, {"a.py": FILES["a.py"]})
     text = report(tmp_path, capsys, "--all-messages", "--color", "always")[1]
-    assert f"\x1b[1ma.py, line 4\x1b[0m   \x1b[1;{red}mSERIOUS\x1b[0m   Hidden error " in text
+    assert " \x1b[1ma.py\x1b[0m " in text
+    assert f"\n  \x1b[1;{red}mSERIOUS\x1b[0m  \x1b[1mHidden error\x1b[0m  " in text
     assert f" \x1b[{purple}mexcept\x1b[0m " in text and f"     \x1b[{purple}mpass\x1b[0m\n" in text
     assert f"here: \x1b[{green}m# error-scan: ok <your reason>\x1b[0m\n" in text
-    assert f'The message is \x1b[{orange}m"Failed"\x1b[0m.' in text
+    assert f"(\x1b[{orange}m'Failed'\x1b[0m)" in text and 'The message is "Failed".' in text
 
 
-def test_how_bad_and_how_good_have_their_own_colors(tmp_path, capsys):
-    good = "logger.error('Could not save invoice %s: %s. Check the disk, then try again.', number, error)\n"
-    write(tmp_path, {**FILES, "good.py": f"import logging\nlogger = logging.getLogger()\n{good}"})
-    text = report(tmp_path, capsys, "--all-messages", "--color", "always")[1]
+def test_how_bad_it_is_has_its_own_color(tmp_path, capsys):
+    write(tmp_path, FILES)
+    text = report(tmp_path, capsys, "--color", "always")[1]
     codes = Paint(True).codes
     assert len({codes[f"bold {severity}"] for severity in ("high", "medium", "low")}) == 3
-    for word, style in (
-        ("SERIOUS", "bold high"), ("IMPORTANT", "bold medium"), ("good", "good"), ("with a problem", "medium"),
-        ("could not be judged", "quiet"),
-    ):
+    for word, style in (("SERIOUS", "bold high"), ("IMPORTANT", "bold medium")):
         assert set(re.findall(rf"\x1b\[([\d;]+)m{word}\x1b", text)) == {codes[style]}
 
 
