@@ -100,22 +100,30 @@ class Search:
         return lines
 
     def hits(self, text: str, least_words: int = LEAST_WORDS) -> list[Hit]:
-        return [
-            Hit(place, *found) for place, wanted in enumerate(self.texts)
-            if (found := compare(plain(wanted), text, least_words)) is not None
-        ]
+        whole = plain(text)
+        words = WORD.findall(whole)
+        found = []
+        for place, wanted in enumerate(_all_plain(self.texts)):
+            fits = _compare(wanted, text, whole, words, least_words)
+            if fits is not None:
+                found.append(Hit(place, *fits))
+        return found
 
 
-def compare(wanted: str, text: str, least_words: int = LEAST_WORDS) -> tuple[str, int] | None:
-    """How well a text of the code fits the one somebody has seen, which `plain` was used on."""
-    whole = plain(text)
+@cache
+def _all_plain(texts: tuple[str, ...]) -> list[str]:
+    return [plain(text) for text in texts]
+
+
+def _compare(wanted: str, text: str, whole: str, words: list[str], least_words: int) -> tuple[str, int] | None:
+    """How well a text of the code fits the one somebody has seen. `whole` is the text of the code made plain."""
     if not wanted or not whole:
         return None
     if whole.rstrip(" .!") == wanted.rstrip(" .!"):
         return EXACT, len(whole)
     if len(wanted) >= LEAST_PART and WORD.search(wanted) and wanted in whole:
         return PART, len(wanted)
-    if _vocabulary(wanted).isdisjoint(WORD.findall(whole)):
+    if _vocabulary(wanted).isdisjoint(words):
         return None
     parts = pieces(text)
     place, same, used = 0, 0, []

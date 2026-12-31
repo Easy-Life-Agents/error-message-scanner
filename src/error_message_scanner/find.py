@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .model import Finding, MessageEntry
-from .scan import MAX_FOUND, FileResult, ScanResult, callers, family_of
+from .scan import MAX_FOUND, FileResult, Job, ScanResult, callers, family_of
 from .search import EXACT, MOST, PLACE, Search, same_file
 
 # What an item can be: an error message, another text, code with a problem and no message, or only a line of code.
@@ -20,9 +20,13 @@ MESSAGE, TEXT, PROBLEM, LINE = "message", "text", "problem", "place"
 # How many things may be looked for in one go.
 MOST_LOOKED_FOR = 100
 CALLERS_SHOWN = 20
-MOST_CALLS = 200_000
+# A name that is called more often than this is not that of one function, so only its own file is looked through.
+MANY_CALLS = 100
 # Every class has one, so its name says nothing about who calls it.
 CONSTRUCTORS = {"", "__init__", "__construct", "__new__", "constructor"}
+TESTS = re.compile(
+    r"(^|/)([Tt]ests?|[Ss]pecs?|__tests__|fixtures)/|(^|/)test_[^/]*$|[._-](test|spec)s?\.\w+$|[a-z\d]Test\.\w+$"
+)
 # `src/Order.php:42`, and `src/Order.php:42:7` as some programs write it.
 NOT_FOUND = (
     "No text in this code fits it. Try a part of it without the names and numbers that the program puts in. It can "
@@ -55,10 +59,11 @@ class Found:
 
     @property
     def order(self) -> tuple:
+        """The best first. A test repeats a message and is not where it comes from."""
         kinds = [MESSAGE, PROBLEM, TEXT, LINE]
         return (
-            self.looked_for, self.match != EXACT, kinds.index(self.kind), -self.score, self.folder, self.about.path,
-            self.about.line,
+            self.looked_for, bool(TESTS.search(self.about.path)), self.match != EXACT, kinds.index(self.kind),
+            -self.score, self.folder, self.about.path, self.about.line,
         )
 
 
@@ -216,28 +221,46 @@ def _add_callers(answer: Answer, until: float | None) -> None:
     names = frozenset(one.about.function for one in answer.found) - CONSTRUCTORS
     if not names:
         return
-    calls: dict[tuple[str, str], list[Caller]] = defaultdict(list)
-    count = 0
-    for folder, result in zip(answer.folders, answer.results, strict=True):
-        for file in callers(result, names, until):
+    counts: Counter[tuple[str, str]] = Counter()
+    holding: list[list[tuple[Job, Counter]]] = []
+    for result in answer.results:
+        holding.append([])
+        for job, file in zip(result.jobs, callers(result.jobs, names, False, until), strict=True):
             if file.problem:
-                answer.problems.append(f"Who calls these functions could not be looked up in {file.problem}")
+                _not_looked_through(answer, file)
+            elif file.named:
+                counts.update({(family_of(file.language), name): count for name, count in file.named.items()})
+                holding[-1].append((job, file.named))
+    own = {(one.folder, one.about.path) for one in answer.found}
+    calls: dict[tuple[str, str], list[Caller]] = defaultdict(list)
+    for folder, files in zip(answer.folders, holding, strict=True):
+        jobs = [
+            job for job, named in files
+            if (folder, job[1]) in own or any(counts[family_of(job[3]), name] <= MANY_CALLS for name in named)
+        ]
+        for file in callers(jobs, names, True, until):
+            if file.problem:
+                _not_looked_through(answer, file)
             for call in file.calls:
-                count += 1
-                if count <= MOST_CALLS:
-                    here = Caller(folder, file.path, call.line, call.function)
-                    calls[family_of(file.language), call.name].append(here)
-    if count > MOST_CALLS:
-        answer.problems.append("There was no room to list every call to the functions that were found")
+                calls[family_of(file.language), call.name].append(Caller(folder, file.path, call.line, call.function))
     for one in answer.found:
         name, path = one.about.function, one.about.path
         if name in CONSTRUCTORS:
             continue
+        key = family_of(one.about.language), name
+        many = counts[key] > MANY_CALLS
         # A function that calls itself says nothing about where it starts.
         mine = [
-            call for call in calls[family_of(one.about.language), name]
+            call for call in calls[key]
             if (call.folder, call.path, call.function) != (one.folder, path, name)
+            and (not many or (call.folder, call.path) == (one.folder, path))
         ]
         mine.sort(key=lambda call: ((call.folder, call.path) != (one.folder, path), call.folder != one.folder))
         one.called_from = mine[:CALLERS_SHOWN]
-        one.called_from_more = len(mine) - len(one.called_from)
+        one.called_from_more = (counts[key] if many else len(mine)) - len(one.called_from)
+
+
+def _not_looked_through(answer: Answer, file: FileResult) -> None:
+    problem = f"Who calls these functions could not be looked up in {file.problem}"
+    if problem not in answer.problems:
+        answer.problems.append(problem)

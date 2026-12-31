@@ -110,6 +110,8 @@ class FileResult:
     # Each line looked for in it, after its place in the list of what is looked for.
     wanted: list[tuple[int, int]] = field(default_factory=list)
     calls: list[Call] = field(default_factory=list)
+    # How often each name asked about seems to be called, before the file is taken apart.
+    named: Counter = field(default_factory=Counter)
 
 
 @dataclass
@@ -435,14 +437,18 @@ def _scan_file_apart(
         return FileResult(shown, problem=f"{shown}: could not be checked ({type(error).__name__}: {error})")
 
 
-def _calls_in(job: Job, names: frozenset[str]) -> FileResult:
-    """The calls in one file to functions of these names. A file without one of the names is not taken apart."""
+def _calls_in(job: Job, names: frozenset[str], apart: bool) -> FileResult:
+    """The calls in one file to functions of these names, or only about how many there are of each."""
     full, shown, _, language, _ = job
     try:
         source = read_file(full, MAX_BYTES, links=False)
-        if not any(name.encode() in source for name in names):
-            return FileResult(shown, language)
         pack = BY_NAME[language]
+        if not apart:
+            any_of = b"|".join(re.escape(name.encode()) for name in sorted(names))
+            # A shell calls a function by its name alone.
+            end = rb"(?![\w-])" if pack.rule_pack == "shell" else rb"\s{0,20}\("
+            found = re.findall(rb"(?<!\w)(" + any_of + rb")" + end, source)
+            return FileResult(shown, language, named=Counter(name.decode() for name in found))
         rules = replace(_rules((pack.rule_pack,)), path=shown, calls_to=names)
         return FileResult(shown, language, calls=pack.read(source, rules, Path(shown).suffix.lower()).calls)
     except OSError as error:
@@ -452,10 +458,13 @@ def _calls_in(job: Job, names: frozenset[str]) -> FileResult:
 
 
 def callers(
-    result: ScanResult, names: frozenset[str], until: float | None = None
+    jobs: list[Job], names: frozenset[str], apart: bool, until: float | None = None
 ) -> Iterator[FileResult]:
-    """Each file read in a search, with its calls to functions of these names. They are read in other processes."""
-    return _each(partial(_calls_in, names=names), result.jobs, _workers(None), True, until)
+    """Each of the files with its calls to functions of these names. They are read in other processes.
+
+    Without `apart` a file is not taken apart, and only `named` is known.
+    """
+    return _each(partial(_calls_in, names=names, apart=apart), jobs, _workers(None), True, until)
 
 
 def _workers(jobs: int | None) -> int:

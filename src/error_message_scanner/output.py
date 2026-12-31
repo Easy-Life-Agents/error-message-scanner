@@ -11,7 +11,7 @@ from dataclasses import asdict, replace
 from itertools import groupby
 
 from .colors import LONGEST, Paint, columns
-from .find import Answer, Found
+from .find import MANY_CALLS, Answer, Found
 from .linked import Step
 from .model import CALLER, CONSOLE, GOOD, LOG, NOT_JUDGED, PROBLEM, SCREEN, SEVERITIES, Finding, MessageEntry
 from .scan import PLATFORM_LANGUAGE, UNKNOWN, ScanResult
@@ -273,14 +273,21 @@ def _found(one: Found, paint: Paint) -> list[str]:
         lines += wrapped(f"Who gets it: {PLACES[about.goes_to]}.", paint.width)
     steps = [replace(step, path=_joined(one.folder, step.path)) for step in about.passed_through]
     lines += _way(steps, about.other_ends, paint)
-    if one.called_from:
-        lines += ["", "    The function may be called from:"]
-        for call in one.called_from:
+    if one.called_from or one.called_from_more:
+        count = len(one.called_from) + one.called_from_more
+        if count > MANY_CALLS:
+            lines += ["", *wrapped(
+                f"A function with this name is called in about {count:,} places, and most of them can mean another one"
+                f"{'. In the same file:' if one.called_from else '.'}", paint.width,
+            )]
+        else:
+            lines += ["", "    The function may be called from:"]
+        for call in one.called_from[:MAX_PATHS]:
             inside = f", in {clean(call.function)}" if call.function else ""
             path = clean(_joined(call.folder, call.path))
             lines.append(f"      {paint.signs['way']} {path}, line {call.line}{inside}")
-        if one.called_from_more:
-            lines.append(f"      ... and {one.called_from_more:,} more")
+        if MAX_PATHS < count <= MANY_CALLS:
+            lines.append(f"      ... and {count - MAX_PATHS:,} more")
     for finding in one.findings:
         level = paint(f"bold {finding.severity}", LEVELS[finding.severity][0])
         lines += ["", f"    {level}  {paint('bold', RULES[finding.rule][0])}  {paint('quiet', finding.rule)}"]
