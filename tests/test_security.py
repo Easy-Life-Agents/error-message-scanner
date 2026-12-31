@@ -112,7 +112,7 @@ def test_a_file_that_takes_too_long_is_named(tmp_path, monkeypatch):
 def test_a_scan_that_finds_too_much_names_what_it_left(tmp_path, monkeypatch):
     for name in "abc":
         (tmp_path / f"{name}.py").write_text("try:\n    f()\nexcept Exception:\n    pass\n")
-    monkeypatch.setattr(scan_module, "MAX_FOUND", 800)
+    monkeypatch.setattr(scan_module, "MAX_FOUND", 1200)
     result = scan(tmp_path)
     assert [f.path for f in result.findings] == ["a.py"]
     assert result.problems == [f"{name}.py: {scan_module.TOO_MUCH}" for name in "bc"]
@@ -228,7 +228,7 @@ def test_a_baseline_cannot_control_the_terminal(tmp_path, capsys):
     (tmp_path / "errors.json").write_text(json.dumps({"version": "\x1b]0;owned\x07", "findings": []}))
     assert main([str(tmp_path), "--baseline", str(tmp_path / "errors.json")]) == 2
     said = capsys.readouterr().err
-    assert "\x1b" not in said and "Write it again" in said
+    assert "\x1b" not in said and "Make a new one with --write-baseline" in said
 
 
 def test_a_baseline_is_not_written_through_a_link(tmp_path, capsys):

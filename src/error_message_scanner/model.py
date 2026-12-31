@@ -22,7 +22,7 @@ SEVERITIES = ("low", "medium", "high")
 
 # What one file may add to a report, in characters, and what each record costs beside its source.
 MAX_KEPT = 10_000_000
-RECORD_SIZE = 300
+RECORD_SIZE = 700
 # A longer name is not one that a person wrote.
 MAX_NAME = 200
 
@@ -159,8 +159,8 @@ class Suppression:
     line: int
     source: str
     function: Function | None
-    problem: str = "Any error from this call is hidden."
-    suggestion: str = "Check the result and report a failure, or add a comment: error-scan: ok <reason>"
+    # What is wrong and the ways to fix it, for one that is not the usual kind of its language.
+    words: tuple[str, str] | None = None
 
 
 GOOD = "good"

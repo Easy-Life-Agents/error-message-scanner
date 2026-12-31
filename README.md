@@ -99,20 +99,21 @@ after `python3` to keep Python from writing its cache into the folder.
 
     error-message-scanner path/to/code
 
-The report has one part for each language, with its own findings and totals:
+For each problem, the report shows the code, says what goes wrong for people, and how to fix it:
 
-    Python
-    ======
+    src/invoices.py, line 4   SERIOUS   Hidden error (silent-catch)
 
-    src/invoices.py:42  high  silent-catch
-        Every kind of error is caught here and nothing is reported.
-        Try: Log it with its cause, pass it on, or add a comment: error-scan: ok <reason>
+        4 | except Exception:
+        5 |     pass
 
-    Python: 12 files checked
-        Places that catch an error: 9
-        Places that report one: 31
-        Error messages: 30 (21 good, 6 with a problem, 3 not judged)
-        Findings: 1 high, 4 medium, 2 low
+        If anything goes wrong here, nobody is told: there is no message and nothing in the log.
+
+        To fix it, do one of these:
+          - Write the error in the log, and say what the program was doing.
+          - Let the error continue, so that the code that called this can deal with it.
+          - If this is on purpose, say why in a comment here: # error-scan: ok <your reason>
+
+It has one part for each language, the worst problems first, and ends with totals. The name in brackets is the rule:
 
 | Rule | What it means |
 |---|---|
@@ -123,6 +124,14 @@ The report has one part for each language, with its own findings and totals:
 | `vague-message` | The message has at most one of the four parts below. |
 | `weak-message` | The message has two of them. |
 | `raw-error-on-screen` | The text of a caught error is shown to a person as it is. |
+
+How bad a problem is:
+
+| Word | For `--fail-on` | What it means |
+|---|---|---|
+| SERIOUS | `high` | An error, or what caused it, is lost, so nobody can find out what went wrong. |
+| IMPORTANT | `medium` | An error is hard to notice or hard to understand. |
+| MINOR | `low` | The message helps, and could help more. |
 
 A message is scored on four parts: what was being done, which item, the cause, and what to do next. The score
 comes from fixed rules about the words. It is a guide, and it cannot tell whether a message is true.
@@ -258,6 +267,7 @@ something failed, `trigger_error`, and the messages of validation constraints.
 |---|---|
 | `format_version` | 1. It is raised when a key changes its name or meaning. New keys can be added without that. |
 | `findings` | The findings, see below. |
+| `rules` | What each rule among the findings is: its `title`, and its `meaning` in one sentence. |
 | `in_baseline` | How many findings the baseline holds back. |
 | `reported_at` | Every place that reports an error: `path`, `line`, `call`, `goes_to`, `language`. |
 | `messages` | Every error message, with `--all-messages` only. |
@@ -276,7 +286,8 @@ A finding:
 |---|---|
 | `rule`, `severity` | The rule, and `high`, `medium` or `low`. |
 | `path`, `line`, `function`, `source` | Where it is, and the code itself. |
-| `problem`, `suggestion` | What is wrong, and what to do. |
+| `problem` | What is wrong, in plain words. |
+| `suggestion` | How to fix it. When there is more than one way, each has a line of its own. |
 | `suggested_message` | A better message as a whole, or empty. `{name}` stands for a value. It is text to read and not code: a program that writes it into a file has to put the values in, and escape the rest, in the way of that language. |
 | `score`, `missing` | How many of the four parts the message has, and which it lacks. |
 | `goes_to` | Who gets the message: `screen`, `log`, `console` or `caller`. |

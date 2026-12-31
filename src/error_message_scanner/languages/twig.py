@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 from ..model import SCREEN, FileFacts, Function, Handler, Message, Report, Suppression
 from ..rules import Rules
+from ..words import MISSING_TEMPLATE
 from .base import ACCEPT, PLACEHOLDER, LanguagePack
 from .javascript import JavaScriptPack
 
@@ -427,8 +428,7 @@ class Template:
             self.facts.suppressions.append(
                 Suppression(
                     self.line(piece.start), self.source[piece.start : piece.end], None,
-                    "A template that is missing is left out here and nobody is told.",
-                    "Take out `ignore missing`, or add a comment: {# error-scan: ok <reason> #}",
+                    MISSING_TEMPLATE,
                 )
             )
 
