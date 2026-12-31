@@ -53,10 +53,9 @@ OWN_PARTS = frozenset(
 )
 # A value is named only when its last word says that it is short and can be read.
 READABLE = frozenset(
-    """alias attribute bundle class code column count date delta directory domain extension filename filepath
-    folder format function hostname id ids ip key label langcode language line location machine method mode
-    module name nid number option order page path permission pid port position property revision schema scheme
-    size sku slug status table theme tid title uid uri url uuid version vid view weight zone""".split()
+    """alias bundle code count date delta directory domain filename filepath folder hostname id ids ip key label
+    langcode line method mode name nid number path pid port position property scheme size sku slug status tid
+    title uid uri url uuid version vid weight""".split()
 )
 # Words in a value's name that do not tell what it is of.
 COMMON = frozenset(
@@ -111,15 +110,16 @@ STEPS = tuple(
         (r"\bno longer (exists?|available|valid)\b", "Choose another one.", "Use another one."),
         (r"\bnot supported\b(?! (for|by|in|on|with|when)\b)|\bunsupported\b",
          "Choose one that is supported.", "Use one that is supported."),
-        (r"\b(is|are|field|value|must be|have to be) required\b|\b"
+        (r"(?<!library )(?<!package )(?<!module )(?<!extension )(?<!plugin )(?<!permission )(?<!version )"
+         r"\b(is|are|field|value|must be|have to be) required\b(?! (for|by|to|in|on|with|when|if)\b)|\b"
          r"(cannot|can't|can not|must not|may not) be (empty|blank)\b|"
          r"\bno \w+( \w+)? (was|were|is|are)? ?(given|specified|provided|entered|selected|supplied|passed)\b",
          "Enter it, then try again.", "Give it a value."),
         (r"\b(not found|(does|do|did) not exist|doesn't exist|no such|could not find|"
          r"cannot find|can't find|unable to find|unknown(?! (error|problem|reason)))\b|^missing\b|\b(is|are) missing\b",
          "Check that it exists and that its name is right.", "Check that it exists and that its name is right."),
-        (r"\btoo (long|large|big|many)\b", "Choose a smaller one.", "Use a smaller one."),
-        (r"\btoo (short|small|few)\b", "Choose a larger one.", "Use a larger one."),
+        (r"\btoo (long|large|big)\b", "Choose a smaller one.", "Use a smaller one."),
+        (r"\btoo (short|small)\b", "Choose a larger one.", "Use a larger one."),
         (r"\bexpired\b", "Request a new one.", "Request a new one."),
         (r"\b(invalid|not (a )?valid|isn't valid|malformed|not allowed for)\b",
          "Check it for mistakes, then try again.", "Check its value."),
@@ -172,6 +172,8 @@ def _item(
         if not about or about_words & (set(_words(name)) - COMMON) or _words(name)[-1:] == ["name"]
         and re.search(r"\b(find|found|exist|exists|unknown|no such|load|invalid)\b", about, re.IGNORECASE)
     ]
+    # One that the text names comes before one that was only tested.
+    offered.sort(key=lambda name: not about_words & (set(_words(name)) - COMMON or set(_words(name))))
     for name in offered:
         if name not in errors and _readable(name, goes_to) and not any(_absent(name, test) for test in tests):
             return name

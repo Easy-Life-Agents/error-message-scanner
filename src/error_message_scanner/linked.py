@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Container, Iterator
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
 from .rules import CallRule
@@ -15,6 +15,15 @@ MAX_PARENTS = 20
 # What one file may add to what is known about the whole scan, in names and in characters.
 MAX_LINKS = 20_000
 MAX_LINKED_IN_FILE = 2_000_000
+# Files looked through for a name that one file brings in for another.
+MAX_HANDED_ON = 20
+# What stands before the place of a function that is written inside another one.
+INSIDE = "@"
+# What joins the words of a namespace, in the languages where a file says its own.
+SIGNS = {"namespace": "\\", "package": "."}
+OUTER_CLASSES = re.compile(r"(?:\.[A-Z]\w*)+$")
+# A short name for the folder with the code, such as `@/lib/errors`.
+ALIAS = re.compile(r"^(?:[@~#]/|\$(?=lib/))")
 SCRIPT_END = re.compile(r"\.(?:[mc]?[jt]sx?|svelte)$")
 
 
@@ -29,6 +38,8 @@ class Written:
     path: str = ""
     # True for one that is listed as a message where it is written.
     judged: bool = False
+    # True where a comment beside it gives a reason.
+    accepted: bool = False
 
 
 @dataclass(frozen=True)
@@ -52,6 +63,12 @@ class PassedOn:
         )
 
 
+# The file, the class, the name and the number of parameters of a function.
+Key = tuple[str, str, str, int | None]
+# The files that define each name.
+Table = dict[str, dict[str, None]]
+
+
 @dataclass
 class Links:
     """What one file defines and uses. The `owner` in a key is a class or an object, or empty."""
@@ -68,6 +85,8 @@ class Links:
     imports: dict[str, tuple[str, str]] = field(default_factory=dict)
     # The namespace or package the file says it is in.
     module: str = ""
+    # The modules whose names it all hands on, as in `export * from './errors'`.
+    stars: list[str] = field(default_factory=list)
     # The functions called here, as the owner, the name and the number of arguments where that counts.
     calls: set[tuple[str, str, int | None]] = field(default_factory=set)
     # The names that hold a message here and are not known from this file, and the classes of errors raised.
@@ -88,46 +107,67 @@ class Links:
 class Known:
     """Everything the files of one family of languages define.
 
-    A name is only followed when it can mean one thing: two classes of one
-    name, or a function from a library that was not scanned, end the search.
+    A name is only followed to the place the code says it comes from. One from
+    a library that was not scanned, or that two files define, ends the search.
+
+    `finds_by` says how a file names another: by its `path` with dots, as a
+    `module` where a single word is a library, or by the `namespace` or the
+    `package` written in it. `above` is the folder that was scanned.
     """
 
-    def __init__(self, everywhere: bool = False) -> None:
-        # True where a function can be called from any file without naming where it comes from.
-        self.everywhere = everywhere
+    def __init__(self, finds_by: str = "path", above: str = "") -> None:
+        self.finds_by, self._above = finds_by, above
         self._files: dict[str, Links] = {}
-        self._classes: dict[str, list[str]] = defaultdict(list)
-        self._functions: dict[str, list[str]] = defaultdict(list)
-        self._constants: dict[str, list[str]] = defaultdict(list)
-        self._passed_on: dict[tuple[str, str, str, int | None], PassedOn | None] = {}
-        # The names of the functions that pass a text on.
-        self.names: set[str] = set()
+        # The files that define a name, for each kind of name.
+        self._classes: dict[str, dict[str, None]] = defaultdict(dict)
+        self._functions: dict[str, dict[str, None]] = defaultdict(dict)
+        self._constants: dict[str, dict[str, None]] = defaultdict(dict)
+        # The files by their path without an extension, and those paths by their last word.
+        self._by_path: dict[str, list[str]] = defaultdict(list)
+        self._by_word: dict[str, list[str]] = defaultdict(list)
+        self._found: dict[tuple[str, str], str | None] = {}
+        self._passed_on: dict[Key, PassedOn | None] = {}
+        # The names of the functions that pass a text on, and those that a file gives to something it brings in.
+        self._names: set[str] = set()
+        self._renamed: set[str] = set()
+
+    @property
+    def names(self) -> frozenset[str]:
+        return frozenset(self._names)
 
     def add(self, path: str, links: Links) -> None:
         self._files[path] = links
         for name in links.classes:
-            self._classes[name].append(path)
+            self._classes[name][path] = None
         for owner, name, _ in links.functions:
-            if not owner and path not in self._functions[name][-1:]:
-                self._functions[name].append(path)
+            if not owner:
+                self._functions[name][path] = None
         for owner, name in links.texts:
             if not owner:
-                self._constants[name].append(path)
+                self._constants[name][path] = None
+        self._renamed.update(name for name, (_, original) in links.imports.items() if name != original)
+        short = without_extension(path)
+        if short.rpartition("/")[2] in ("index", "__init__"):
+            # A package or a folder is named, and not this file.
+            short = short.rpartition("/")[0]
+        self._by_path[short].append(path)
+        self._by_word[short.rpartition("/")[2]].append(short)
+        self._found.clear()
         self.pass_on(path, links.passed_on)
 
     def pass_on(self, path: str, found: set[PassedOn]) -> set[str]:
-        """Adds functions that hand a text on, and gives the names of those not known before."""
-        new = set()
+        """Adds functions that hand a text on, and gives the names of those that are new or not what they were."""
+        changed = set()
         for one in found:
-            key = (path, one.owner, one.name, one.arity)
-            if key not in self._passed_on:
-                new.add(one.name)
-                self.names.add(one.name)
-                self._passed_on[key] = one
-            elif self._passed_on[key] != one:
-                # It hands on two of its parameters, or one in two ways.
-                self._passed_on[key] = self._both(self._passed_on[key], one)
-        return new
+            key = path, one.owner, one.name, one.arity
+            before = self._passed_on.get(key, one)
+            # It may hand on two of its parameters, or one in two ways.
+            now = one if before == one else self._both(before, one)
+            if key not in self._passed_on or now != before:
+                changed.add(one.name)
+                self._names.add(one.name)
+                self._passed_on[key] = now
+        return changed
 
     @staticmethod
     def _both(one: PassedOn | None, other: PassedOn) -> PassedOn | None:
@@ -135,40 +175,115 @@ class Known:
             return None
         return min(one, other, key=lambda p: (p.goes_to != "screen", p.goes_to, p.has_cause))
 
+    # Where a name comes from.
+
     def _imports(self, path: str) -> dict[str, tuple[str, str]]:
         return self._files[path].imports if path in self._files else {}
 
-    def _original(self, name: str, path: str) -> str:
-        """What a name used in `path` is called where it is defined."""
-        original = self._imports(path).get(name, ("", name))[1]
-        return name if original == "default" else original
+    def _find(self, table: Table, name: str, path: str) -> tuple[str, str] | None:
+        """The file that defines a name used in `path`, and its name there."""
+        if path in table.get(name, ()):
+            return path, name
+        if self.finds_by in SIGNS:
+            return self._in_namespace(table, name, path)
+        if "." in name:
+            head, _, name = name.rpartition(".")
+            module = self._module(head, path)
+        else:
+            module, original = self._imports(path).get(name, ("", ""))
+            name = original if original != "default" else name
+        return self._handed_on(table, name, module, path) if module else None
+
+    def _in_namespace(self, table: Table, name: str, path: str) -> tuple[str, str] | None:
+        """The same where a file says its namespace, and the others in it need not be named."""
+        sign, links = SIGNS[self.finds_by], self._files.get(path)
+        if links is None:
+            return None
+        head, _, rest = name.partition(sign)
+        plain = False
+        if not head:
+            full = rest
+        elif head in links.imports:
+            full = sign.join(part for part in (*links.imports[head], rest) if part)
+        elif rest and self.finds_by == "package":
+            full = name
+        else:
+            full, plain = f"{links.module}{sign}{name}", not rest
+        module, _, last = full.rpartition(sign)
+        found = self._said(table, last, module)
+        if not found and plain and self.finds_by == "namespace" and table is not self._classes:
+            # PHP takes a function or a constant without a namespace when the file's own has none.
+            found = self._said(table, last, "")
+        if not found and self.finds_by == "package":
+            # A class inside another one.
+            found = self._said(table, last, OUTER_CLASSES.sub("", module))
+        return (found[0], last) if len(found) == 1 else None
+
+    def _said(self, table: Table, name: str, module: str) -> list[str]:
+        return [path for path in table.get(name, ()) if self._files[path].module == module]
+
+    def _handed_on(self, table: Table, name: str, module: str, path: str) -> tuple[str, str] | None:
+        """The file that defines `name` of `module`, also when `module` brings it in from another."""
+        waiting, seen = [(name, module, path)], 0
+        while waiting and seen < MAX_HANDED_ON:
+            name, module, path = waiting.pop(0)
+            seen += 1
+            home = self._file_of(module, path)
+            if home is None:
+                continue
+            if home in table.get(name, ()):
+                return home, name
+            links = self._files[home]
+            if name in links.imports:
+                module, original = links.imports[name]
+                waiting.append((original if original != "default" else name, module, home))
+            else:
+                waiting += [(name, star, home) for star in links.stars]
+        return None
+
+    def _file_of(self, module: str, path: str) -> str | None:
+        """The one file that is `module` for the code in `path`."""
+        key = module, path if module.startswith(".") else ""
+        if key not in self._found:
+            self._found[key] = self._look_for(module, path)
+        return self._found[key]
+
+    def _look_for(self, module: str, path: str) -> str | None:
+        if module.startswith("."):
+            beside = beside_file(module, path)
+            found = self._by_path.get(beside, []) if beside is not None else []
+        else:
+            if self.finds_by == "module":
+                words = ALIAS.sub("", SCRIPT_END.sub("", module))
+                if words == module and (module.startswith("@") or "/" not in module):
+                    # A package, and not a file of this code.
+                    return None
+            else:
+                words = module.replace(".", "/")
+            found = [
+                file for short in dict.fromkeys(self._by_word.get(words.rpartition("/")[2], ()))
+                if f"/{self._above}/{short}".endswith(f"/{words}") for file in self._by_path[short]
+            ]
+        return found[0] if len(found) == 1 else None
+
+    def _module(self, name: str, path: str) -> str:
+        """The module that `name` stands for in `path`, as in `import errors` or `from app import errors`."""
+        module, original = self._imports(path).get(name, ("", ""))
+        if original in ("*", "default") or not module:
+            return module
+        if self.finds_by != "path":
+            return ""
+        return f"{module}{original}" if module.endswith(".") else f"{module}.{original}"
 
     def _home(self, name: str, path: str) -> tuple[str, str] | None:
         """The file and the name of a class used in `path`."""
-        links = self._files.get(path)
-        if links is not None and name in links.classes:
-            return (path, name) if links.classes[name] is not None else None
-        module, name = self._imports(path).get(name, ("", ""))[0], self._original(name, path)
-        home = self._from(module, path, self._classes.get(name, []))
-        return (home, name) if home is not None and self._files[home].classes[name] is not None else None
-
-    def _from(self, module: str, path: str, paths: list[str]) -> str | None:
-        """The one file out of `paths` that is `module` for the code in `path`. Any single one when it names none."""
-        if not module:
-            return paths[0] if len(paths) == 1 else None
-        beside = beside_file(module, path)
-        if beside is not None:
-            names = (beside, f"{beside}/index", f"{beside}/__init__")
-            exact = [one for one in paths if without_extension(one) in names]
-            if len(exact) == 1:
-                return exact[0]
-        found = [one for one in paths if self._is_in(module, one)]
-        return found[0] if len(found) == 1 else None
-
-    def _is_in(self, module: str, path: str) -> bool:
-        """True when the file at `path` belongs to `module`: by what it says itself, or else by its name."""
-        said = self._files[path].module
-        return module == said if said else comes_from(module, path)
+        found = self._find(self._classes, name, path)
+        if found is None and "." in name:
+            # A class inside another one.
+            head, _, last = name.rpartition(".")
+            outer = self._find(self._classes, head, path)
+            found = (outer[0], last) if outer is not None and last in self._files[outer[0]].classes else None
+        return found if found is not None and self._files[found[0]].classes[found[1]] is not None else None
 
     def _parents(self, name: str, path: str) -> Iterator[tuple[str, str]]:
         """A class and those it extends, as far as this scan knows them."""
@@ -182,57 +297,60 @@ class Known:
                 return
             found = self._home(parents[0], found[0])
 
-    def _file_of(self, name: str, path: str, paths: list[str]) -> str | None:
-        """The one file out of `paths` that a name used in `path` comes from."""
-        if path in paths:
-            return path
-        module = self._imports(path).get(name, ("", ""))[0]
-        return self._from(module, path, paths) if module or self.everywhere else None
+    # What it stands for.
 
-    def _module(self, name: str, path: str) -> str:
-        """The module that `name` stands for in `path`, as in `import errors` or `from app import errors`."""
-        module, original = self._imports(path).get(name, ("", ""))
-        return "/".join(part for part in (module, original) if part and part not in ("*", "default"))
+    def may_pass(self, name: str, path: str, among: Container[str] | None = None) -> bool:
+        """False when no function that passes a text on can be called `name` in `path`."""
+        among = self._names if among is None else among
+        return name in among or name in self._renamed or self._imports(path).get(name, ("", name))[1] in among
+
+    def _key(self, path: str, owner: str, name: str, arity: int | None) -> Key | None:
+        """The function that a call means. `owner` is a class or a module, or empty when it stands alone."""
+        found = None
+        if owner.startswith(INSIDE):
+            found = path, owner, name
+        elif not owner:
+            home = self._find(self._functions, name, path)
+            found = (home[0], "", home[1]) if home is not None else None
+        else:
+            for home, parent in self._parents(owner, path):
+                if (parent, name, arity) in self._files[home].functions:
+                    found = home, parent, name
+                    break
+            else:
+                module = self._module(owner, path)
+                home = self._handed_on(self._functions, name, module, path) if module else None
+                found = (home[0], "", home[1]) if home is not None else None
+        if found is None or found[0] not in self._files:
+            return None
+        home, owner, name = found
+        return (home, owner, name, arity) if self._files[home].functions[owner, name, arity] == 1 else None
 
     def function(self, path: str, owner: str, name: str, arity: int | None) -> PassedOn | None:
-        """The function that a call means. `owner` is a class or a module, or empty when it stands alone."""
-        if not owner:
-            original = self._original(name, path)
-            home = self._file_of(name, path, self._functions.get(original, []))
-            return self._one(home, "", original, arity) if home else None
-        for home, parent in self._parents(owner, path):
-            if (parent, name, arity) in self._files[home].functions:
-                return self._one(home, parent, name, arity)
-        module = self._module(owner, path)
-        home = self._from(module, path, self._functions.get(name, [])) if module else None
-        return self._one(home, "", name, arity) if home else None
-
-    def _one(self, path: str, owner: str, name: str, arity: int | None) -> PassedOn | None:
-        single = self._files[path].functions[owner, name, arity] == 1
-        return self._passed_on.get((path, owner, name, arity)) if single else None
+        """What the function called hands on, or None."""
+        key = self._key(path, owner, name, arity)
+        return self._passed_on.get(key) if key is not None else None
 
     def texts(self, path: str, owner: str, name: str) -> tuple[tuple[Written, ...], bool] | None:
         """The texts a constant or a property can hold, and whether those are all. None when it is not known."""
         if not owner:
-            original = self._original(name, path)
-            home = self._file_of(name, path, self._constants.get(original, []))
-            return self._at(home, "", original, path) if home else None
+            home = self._find(self._constants, name, path)
+            return self._at(home[0], "", home[1], path) if home is not None else None
         for home, parent in self._parents(owner, path):
             if (parent, name) in self._files[home].texts:
                 return self._at(home, parent, name, path)
         module = self._module(owner, path)
-        home = self._from(module, path, self._constants.get(name, [])) if module else None
-        return self._at(home, "", name, path) if home else None
+        home = self._handed_on(self._constants, name, module, path) if module else None
+        return self._at(home[0], "", home[1], path) if home is not None else None
 
     def _at(self, home: str, owner: str, name: str, path: str) -> tuple[tuple[Written, ...], bool]:
         found, whole = self._files[home].texts[owner, name]
-        shown = "" if home == path else home
-        return tuple(Written(w.text, w.literal, w.values, w.line, shown, w.judged) for w in found), whole
+        return tuple(replace(text, path="" if home == path else home) for text in found), whole
 
-    def helps(self, path: str, links: Links, new: set[str], first: bool) -> bool:
+    def helps(self, path: str, links: Links, changed: set[str], first: bool) -> bool:
         """True when reading a file again gives more, now that the others are known."""
         return any(
-            (name in new or self._original(name, path) in new) and self.function(path, owner, name, n)
+            self.may_pass(name, path, changed) and self._key(path, owner, name, n) in self._passed_on
             for owner, name, n in links.calls
         ) or (
             first and (
@@ -257,26 +375,17 @@ def without_extension(path: str) -> str:
 
 def beside_file(module: str, path: str) -> str | None:
     """The path that `./errors` or `..app.errors` stands for in the file at `path`, without its extension."""
-    if not module.startswith("."):
-        return None
     folder = PurePosixPath(path).parent
-    if "/" not in module:
+    if "/" not in module and module.strip("."):
         words = module.lstrip(".")
-        up, parts = len(module) - len(words) - 1, words.split(".") if words else []
+        up, parts = len(module) - len(words) - 1, words.split(".")
+    elif "/" not in module:
+        # `.` is this folder in both languages, and `..` the one above it.
+        up, parts = len(module) - 1, []
     else:
         words = SCRIPT_END.sub("", module).split("/")
         up, parts = words.count(".."), [word for word in words if word not in ("", ".", "..")]
     if up > len(folder.parts):
         return None
-    return PurePosixPath(*folder.parts[: len(folder.parts) - up], *parts).as_posix()
-
-
-def comes_from(module: str, path: str) -> bool:
-    """True when `path` can be the file of `module`, such as `pkg.errors`, `./errors` or `@/lib/errors`."""
-    file = PurePosixPath(path)
-    if "/" in module:
-        words = [word for word in SCRIPT_END.sub("", module).split("/") if word.strip(".")]
-    else:
-        words = [word for word in re.split(r"[.\\]", module) if word]
-    # The last word is the file, or the folder of a package that hands on what its files define.
-    return bool(words) and words[-1] in (*file.parent.parts, file.stem, file.name.split(".", 1)[0])
+    beside = PurePosixPath(*folder.parts[: len(folder.parts) - up], *parts).as_posix()
+    return "" if beside == "." else beside.removesuffix("/index")

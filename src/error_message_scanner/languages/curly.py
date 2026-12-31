@@ -45,8 +45,12 @@ class CurlyPack(LanguagePack):
         """The text before a call's name, and the name."""
         raise NotImplementedError
 
-    def created_name(self, node: Node) -> str:
+    def created_type_of(self, node: Node) -> str:
+        """The class that `new` makes one of, with what stands before it."""
         raise NotImplementedError
+
+    def created_name(self, node: Node) -> str:
+        return self.created_type_of(node).rsplit(".", 1)[-1]
 
     def add_string(self, node: Node, message: Message) -> None:
         raise NotImplementedError
@@ -87,6 +91,9 @@ class CurlyPack(LanguagePack):
         elif text_of(left.child_by_field_name("object")) == "this":
             name = left.child_by_field_name("property") or left.child_by_field_name("field")
             state.member_set(text_of(name), node, value)
+        elif (owner := left.child_by_field_name("object")) is not None and owner.type == "identifier":
+            name = left.child_by_field_name("property") or left.child_by_field_name("field")
+            state.facts.names.put_part(text_of(owner), text_of(name), node, value, state.above)
 
     def visit_assignment(self, node: Node, left: Node, right: Node, state: State) -> None:
         if left.type == "identifier":
@@ -148,7 +155,10 @@ class CurlyPack(LanguagePack):
     def _report_created(self, node: Node, created: Node, verb: str, state: State) -> None:
         name = self.created_name(created)
         arguments = self.arguments(created.child_by_field_name("arguments"))
-        state.report(node, f"{verb} {name}", state.rules.find_exception(name) or RAISED, arguments, False)
+        state.report(
+            node, f"{verb} {name}", state.rules.find_exception(name) or RAISED, arguments, False,
+            made_by=self.created_type_of(created),
+        )
 
     def report_parent_message(self, node: Node, state: State) -> None:
         """An error class hands its text to the class it extends."""

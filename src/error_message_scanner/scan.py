@@ -20,7 +20,7 @@ from pathlib import Path
 from .files import first_bytes, itself, read_file, shown_name, walk
 from .findings import find
 from .languages import BY_EXTENSION, PACKS
-from .linked import Known, Links
+from .linked import Known, Links, PassedOn
 from .model import NOT_JUDGED, Finding, MessageEntry
 from .rules import load_rules
 from .workers import NOT_REACHED, TOO_SLOW, run
@@ -198,38 +198,45 @@ def _family(language: str) -> str:
     return BY_NAME[language].rule_pack
 
 
-def _follow(files: list[FileResult], read: Callable[[dict[str, Known], list[int]], Iterable[FileResult | None]]) -> int:
+def _follow(
+    files: list[FileResult], read: Callable[[dict[str, Known], list[int]], Iterable[FileResult | None]],
+    above: str = "",
+) -> int:
     """Reads the files again whose messages are held in another place, and puts the new results in `files`.
 
     `read` gives the result for each place in the list, or None when it has
-    none. Returns how many files that was so for.
+    none. Returns how many files that was so for. `above` is the folder they are in.
     """
     known: dict[str, Known] = {}
     for file in files:
         if file.language:
             family = _family(file.language)
-            known.setdefault(family, Known(BY_NAME[file.language].everywhere)).add(file.path, file.links)
-    new = {family: set(one.names) for family, one in known.items()}
+            known.setdefault(family, Known(BY_NAME[file.language].finds_by, above)).add(file.path, file.links)
+    changed = {family: set(one.names) for family, one in known.items()}
     missed = 0
     turn = 0
-    # Each function that passes a text on is new only once, so this ends.
-    while not turn or any(new.values()):
+    # What a function passes on changes a few times at most, so this ends.
+    while not turn or any(changed.values()):
         places = [
             place for place, file in enumerate(files)
             if file.language
-            and known[_family(file.language)].helps(file.path, file.links, new[_family(file.language)], not turn)
+            and known[_family(file.language)].helps(file.path, file.links, changed[_family(file.language)], not turn)
         ]
         if not places:
             break
-        new = {family: set() for family in known}
+        passing: list[tuple[FileResult, set[PassedOn]]] = []
         for place, found in zip(places, read(known, places), strict=False):
             if found is None:
                 missed += 1
                 continue
             before, files[place] = files[place], found
+            passing.append((found, found.links.passed_on))
+            found.links = before.links
+        changed = {family: set() for family in known}
+        # Only now, so that every file of a round is read knowing the same.
+        for found, passed_on in passing:
             family = _family(found.language)
-            passed_on, found.links = found.links.passed_on, before.links
-            new[family] |= known[family].pass_on(found.path, passed_on)
+            changed[family] |= known[family].pass_on(found.path, passed_on)
         turn += 1
     return missed
 
@@ -528,7 +535,8 @@ def scan(
             found += more
             yield file
 
-    not_linked += _follow(files, read_again)
+    folder = top.parent if root.is_file() else top
+    not_linked += _follow(files, read_again, folder.as_posix().strip("/"))
     if not_linked:
         result.problems.append(f"{not_linked:,} files: their messages were not looked up in the other files")
     for file in files:

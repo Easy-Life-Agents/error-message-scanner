@@ -40,18 +40,26 @@ BLOCKS = {
     "block", "statement_block", "compound_statement", "program", "module", "colon_block", "constructor_body",
     "switch_case", "switch_default", "switch_block_statement_group", "case_statement", "default_statement",
 }
+PLAIN_BLOCKS = {"block", "statement_block", "compound_statement"}
 # What stands between an assignment and its block when the assignment is always made.
 PLAIN = {
     "expression_statement", "lexical_declaration", "variable_declaration", "local_variable_declaration",
-    "export_statement", "with_statement", "assignment", "assignment_expression",
+    "export_statement", "with_statement", "synchronized_statement", "assignment", "assignment_expression",
 }
+TRIES = {"try_statement", "try_with_resources_statement"}
+CATCHES = {"except_clause", "except_group_clause", "catch_clause"}
+# The first thing done in one of these is always done.
+BEGUN = TRIES | {"do_statement"}
 SWITCHES = {"switch_body", "switch_block"}
 LOOPS = {
     "for_statement", "while_statement", "do_statement", "for_in_statement", "enhanced_for_statement",
     "foreach_statement",
 }
 LEAVES = {"return_statement", "raise_statement", "throw_statement", "throw_expression", "exit_statement"}
-ENDS_CASE = LEAVES | {"break_statement", "continue_statement"}
+JUMPS = {"break_statement", "continue_statement"}
+ENDS_CASE = LEAVES | JUMPS
+# Blocks inside each other that are looked into for the last statement.
+MAX_BLOCKS = 20
 
 
 @dataclass(slots=True)
@@ -62,6 +70,8 @@ class Set:
     node: Node
     value: Node | None
     above: Above | None
+    # What the name belongs to, for a function's own copy of a variable from outside it.
+    home: tuple[int, str] | None = None
 
 
 @dataclass
@@ -75,11 +85,18 @@ class Names:
     members: dict[tuple[str, str], list[Set]] = field(default_factory=lambda: defaultdict(list))
     # Functions by their node, with their class. None for one that cannot be called by its name.
     functions: dict[int, tuple[Function, str | None]] = field(default_factory=dict)
-    # Variables that hold a function.
-    callable: set[str] = field(default_factory=set)
+    # Names that stand for a function, by the node they belong to, with where that function is written.
+    local: dict[tuple[int, str], str] = field(default_factory=dict)
+    # Names that a function uses from outside it: `global` for one of the whole file, or `outer`.
+    outside: dict[tuple[int, str], str] = field(default_factory=dict)
+    # Values given to a part of an object, such as `MESSAGES.failed = '...'`, by the name of the object.
+    changed: list[tuple[str, Set]] = field(default_factory=list)
+    # The functions that can change a variable they are given, with its place, and the variables given to any.
+    changing: set[tuple[str, int]] = field(default_factory=set)
+    given: list[tuple[str, int, Node, Above | None]] = field(default_factory=list)
 
     def declare(self, home: Node, name: str, parameter: bool = False) -> None:
-        if 0 < len(name) <= MAX_NAME:
+        if 0 < len(name) <= MAX_NAME and (home.id, name) not in self.outside:
             self.declared.setdefault((home.id, name), parameter)
 
     def put(self, name: str, node: Node, value: Node | None, above: Above | None) -> None:
@@ -90,6 +107,16 @@ class Names:
         """A constant of the file, or a constant or property of a class."""
         if len(owner) <= MAX_NAME and 0 < len(name) <= MAX_NAME:
             self.members[owner, name].append(Set(name, node, value, above))
+
+    def put_part(self, owner: str, name: str, node: Node, value: Node | None, above: Above | None) -> None:
+        if len(owner) <= MAX_NAME and 0 < len(name) <= MAX_NAME:
+            self.changed.append((owner, Set(name, node, value, above)))
+
+    def put_copy(self, scope: Node, name: str, value: Node, above: Above | None) -> None:
+        """A variable that a function is given a copy of when it is made. `above` is around the function."""
+        if 0 < len(name) <= MAX_NAME:
+            self.declare(scope, name)
+            self.sets.append(Set(name, value, value, above, (scope.id, name)))
 
 
 @dataclass
@@ -148,6 +175,8 @@ class Follower:
         self.links = facts.links
         self.looks = 0
         self.by_home: dict[tuple[int, str], list[Set]] = defaultdict(list)
+        # What a function's own copies of variables from outside it hold at first.
+        self.copied: dict[tuple[int, str], list[Set]] = defaultdict(list)
         self.known = rules.known
 
     def look(self, count: int = 1) -> None:
@@ -158,17 +187,11 @@ class Follower:
     def run(self) -> None:
         texts: dict[int, Found | None] = {}
         try:
-            for one in self.names.sets:
-                home = self.home(one.name, one.above)
-                if home is not None:
-                    self.by_home[home].append(one)
-                elif self.pack.bare_is_member and class_name(one.above):
-                    # A field, which is set without saying so.
-                    self.names.members[class_name(one.above), one.name].append(one)
+            self._place_sets()
             if self.known is None:
                 self._export()
                 # What this file defines itself is known before the others are read.
-                self.known = Known(self.pack.everywhere)
+                self.known = Known(self.pack.finds_by)
                 self.known.add(self.rules.path, self.links)
             for place, held in enumerate(self.facts.held):
                 texts[place] = self._search(held)
@@ -180,15 +203,43 @@ class Follower:
             if texts[place] is not None:
                 self._settle(held, texts[place], places)
 
+    def _place_sets(self) -> None:
+        """Puts each value with the variable, the constant or the property that it is given to."""
+        names, root = self.names, self.facts.root.id
+        for function, place, node, above in names.given:
+            if (function, place) in names.changing:
+                names.sets.append(Set(text_of(node), node, None, above))
+        noted = {(one.name, one.node.id) for (owner, _), sets in names.members.items() if not owner for one in sets}
+        for one in names.sets:
+            if one.home is not None:
+                self.copied[one.home].append(one)
+                continue
+            home = self.home(one.name, one.above)
+            if home is not None:
+                self.by_home[home].append(one)
+                if home[0] == root and ("", one.name) in names.members and (one.name, one.node.id) not in noted:
+                    names.members["", one.name].append(one)
+            elif self.pack.bare_is_member and (around := self.pack.class_around(one.above)):
+                # A field, which is set without saying so.
+                names.members[around, one.name].append(one)
+        for owner, one in names.changed:
+            home = self.home(owner, one.above)
+            if owner in self.links.classes and (home is None or home[0] == root):
+                names.members[owner, one.name].append(one)
+
     # What a name can hold.
 
     def home(self, name: str, above: Above | None) -> tuple[int, str] | None:
         """The function or block that a name belongs to where it is used."""
         for node in above.nodes() if above is not None else ():
             self.look()
+            outside = self.names.outside.get((node.id, name))
+            if outside == "global":
+                whole = self.facts.root.id, name
+                return whole if whole in self.names.declared else None
             if (node.id, name) in self.names.declared:
                 return node.id, name
-            if self.pack.hides(node, name):
+            if outside is None and self.pack.hides(node, name):
                 return None
         return None
 
@@ -228,10 +279,13 @@ class Follower:
                 # A variable of PHP belongs to its function, unlike a constant.
                 return unknown()
             if self.pack.bare_is_member:
-                found = self._member(class_name(above), name)
+                found = self._member(self.pack.class_around(above), name)
                 if found is not None:
                     return found
         of = self.pack.owner_name(owner, above)
+        if owner and of == owner and (home := self.home(owner, above)) is not None and home[0] != self.facts.root.id:
+            # A variable or a parameter, whatever else has that name.
+            return unknown()
         found = self._member(of, name) if of is not None else None
         if found is None:
             if of is not None and len(name) <= MAX_NAME and self.links.has_room(of, name):
@@ -245,7 +299,9 @@ class Follower:
 
     def _variable(self, home: tuple[int, str], use: Node, above: Above | None, depth: int) -> Found:
         found = Found()
-        reaching, start = self._reaching(self.by_home[home], use, above)
+        reaching, start = self._reaching(self.by_home[home], use, above, home[0])
+        if start and home in self.copied:
+            reaching = self.copied[home] + reaching
         for one in reaching:
             if one.value is None:
                 found.add(unknown())
@@ -255,7 +311,7 @@ class Follower:
             found.add(Found(parameters=[home]))
         return found
 
-    def _reaching(self, sets: list[Set], use: Node, above: Above | None) -> tuple[list[Set], bool]:
+    def _reaching(self, sets: list[Set], use: Node, above: Above | None, home: int) -> tuple[list[Set], bool]:
         """The places that can have set a name when it is used, and whether its first value may still be there."""
         scope = above.scope if above is not None else None
         if any((one.above.scope if one.above else None) != scope for one in sets):
@@ -278,13 +334,13 @@ class Follower:
             if meets is None:
                 continue
             before = one.node.end_byte <= use.start_byte
-            if before and meets.type in BLOCKS and self._is_plain(between):
+            if before and meets.type in BLOCKS and self._is_plain(between, one):
                 always = max(always, one.node.start_byte)
             other = path[meets.id]
             if before and meets.type in BLOCKS and side.type == "if_statement" and self._settles(side, sets):
                 always = max(always, side.start_byte)
             direct = before and not self._apart(meets, side, other, between)
-            may.append((one, direct, self._loop_around(meets, above, scope)))
+            may.append((one, direct, self._loop_around(meets, above, scope, home)))
         reaching = [
             one for one, direct, loop in may
             if (direct and one.node.start_byte >= always) or (loop >= 0 and always < loop)
@@ -302,14 +358,29 @@ class Follower:
             side = node
         return None, side, between
 
-    @staticmethod
-    def _is_plain(between: list[Node]) -> bool:
-        """`between` goes from the inside out."""
-        return all(
-            node.type in PLAIN
-            or (node.type == "block" and i + 1 < len(between) and between[i + 1].type == "with_statement")
-            for i, node in enumerate(between)
-        )
+    def _is_plain(self, between: list[Node], one: Set) -> bool:
+        """True when nothing decides whether a name is set. `between` goes from the inside out."""
+        begun = False
+        for i, node in enumerate(between):
+            if node.type in PLAIN_BLOCKS:
+                around = between[i + 1].type if i + 1 < len(between) else ""
+                begun = around in BEGUN and self._is_first(node, one)
+                if not begun and around and around not in PLAIN and around not in PLAIN_BLOCKS:
+                    return False
+            elif node.type not in PLAIN and not (begun and node.type in BEGUN):
+                return False
+        return True
+
+    def _is_first(self, block: Node, one: Set) -> bool:
+        """True when a block begins with giving a name its text, before anything in it can fail."""
+        if one.value is None or one.value.type not in self.pack.string_types:
+            return False
+        for place in range(block.named_child_count):
+            self.look()
+            child = block.named_child(place)
+            if child.type not in self.pack.comment_types:
+                return child.start_byte <= one.node.start_byte < child.end_byte
+        return False
 
     def _apart(self, meets: Node, side: Node, other: Node, between: list[Node]) -> bool:
         """True when the code that sets the name never goes on to the code that uses it."""
@@ -317,23 +388,53 @@ class Follower:
             condition = meets.child_by_field_name("condition")
             if condition not in (side, other):
                 return True
-        if meets.type in SWITCHES and side != other and self._ends(side, ENDS_CASE):
+        if meets.type in SWITCHES and side != other and (side.type == "switch_rule" or self._ends(side, ENDS_CASE)):
             return True
-        return not meets.type.startswith("try") and any(self._ends(node, LEAVES) for node in between)
+        if meets.type in TRIES:
+            return False
+        for i, node in enumerate(between):
+            ending = self._ending(node)
+            if ending in LEAVES:
+                left = True
+            elif ending in JUMPS:
+                # Leaving a loop that does not hold the use goes on to it.
+                left = not any(
+                    n.type in LOOPS or (n.type in SWITCHES and ending == "break_statement") for n in between[i + 1 :]
+                )
+            else:
+                continue
+            if left and not self._is_caught(between[i:]):
+                return True
+        return False
+
+    @staticmethod
+    def _is_caught(between: list[Node]) -> bool:
+        """True inside a `try` with a catch: an error there goes on after it, whatever its last line does."""
+        return any(
+            outer.type in TRIES and inner.type in PLAIN_BLOCKS and any(c.type in CATCHES for c in outer.named_children)
+            for inner, outer in zip(between, between[1:], strict=False)
+        )
+
+    def _ending(self, block: Node) -> str:
+        """The kind of statement a block ends with when that leaves the code after it, or an empty text."""
+        for _ in range(MAX_BLOCKS):
+            self.look()
+            if block.type in ENDS_CASE:
+                # `break outer` and `break 2` go further than the loop around them.
+                return "" if block.type in JUMPS and block.named_child_count else block.type
+            if block.type not in BLOCKS and block.type not in ("else_clause", "expression_statement"):
+                return ""
+            last = next((c for c in reversed(block.named_children) if c.type not in self.pack.comment_types), None)
+            if last is None:
+                return ""
+            block = last
+        return ""
 
     def _ends(self, block: Node, kinds: set[str]) -> bool:
         """True when a block, or a statement without one, leaves the code after it."""
-        self.look()
-        if block.type in kinds:
-            return True
-        if block.type not in BLOCKS and block.type not in ("else_clause", "expression_statement"):
-            return False
-        last = next((c for c in reversed(block.named_children) if c.type not in self.pack.comment_types), None)
-        if last is not None and last.type == "expression_statement" and last.named_children:
-            last = last.named_children[0]
-        return last is not None and last.type in kinds
+        return self._ending(block) in kinds
 
-    def _settles(self, choice: Node, sets: list[Set]) -> bool:
+    def _settles(self, choice: Node, sets: list[Set], depth: int = 0) -> bool:
         """True when each branch of an `if` with an `else` sets the name or leaves."""
         branches, ends_in_else, waiting = [], False, [choice]
         while waiting:
@@ -355,7 +456,13 @@ class Follower:
                     ends_in_else = True
                     branches.append(other)
         return ends_in_else and all(
-            self._ends(branch, LEAVES) or any(self._sets_always(one, branch) for one in sets) for branch in branches
+            self._ends(branch, LEAVES)
+            or any(self._sets_always(one, branch) for one in sets)
+            or (
+                depth < MAX_STEPS_DEEP and branch.type in PLAIN_BLOCKS
+                and any(c.type == "if_statement" and self._settles(c, sets, depth + 1) for c in branch.named_children)
+            )
+            for branch in branches
         )
 
     def _sets_always(self, one: Set, branch: Node) -> bool:
@@ -366,16 +473,21 @@ class Follower:
         for node in one.above.nodes() if one.above is not None else ():
             self.look()
             if node == branch:
-                return branch.type in BLOCKS and self._is_plain(between) or not between
+                return branch.type in BLOCKS and self._is_plain(between, one) or not between
             between.append(node)
         return False
 
-    def _loop_around(self, meets: Node, above: Above | None, scope: Node | None) -> int:
-        """Where the outermost loop around a node starts, or -1: what is set late in it is there the next time."""
+    def _loop_around(self, meets: Node, above: Above | None, scope: Node | None, home: int) -> int:
+        """Where the outermost loop around a node starts, or -1: what is set late in it is there the next time.
+
+        A name that belongs to `home` is a new one each time that is run.
+        """
         start, inside = -1, False
         for node in above.nodes() if above is not None else ():
             self.look()
             inside = inside or node == meets
+            if node.id == home:
+                break
             if inside and node.type in LOOPS:
                 start = node.start_byte
             if node == scope:
@@ -391,12 +503,30 @@ class Follower:
             if len(sets) > MAX_TEXTS or not self.links.has_room(owner, name):
                 continue
             found = Found()
-            for one in sets:
+            for one in sets if owner else self._last_sets(sets):
                 found.add(unknown() if one.value is None else self.texts(one.value, one.above, one.node))
             self.links.size += sum(len(text.text) for text in found.texts)
             judged = (owner, name) in self.facts.judged
-            texts[owner, name] = tuple(replace(t, judged=judged) for t in found.texts), found.whole
+            accepted = self.facts.accepted
+            texts[owner, name] = (
+                tuple(replace(t, judged=judged, accepted=t.line in accepted) for t in found.texts),
+                found.whole and not found.parameters,
+            )
         self.links.asked.clear()
+
+    def _last_sets(self, sets: list[Set]) -> list[Set]:
+        """The values a constant of the file can have once the whole file has run."""
+        root = {self.facts.root.id: self.facts.root}
+        always = -1
+        for one in sets:
+            if one.above is not None and one.above.scope is None:
+                meets, _, between = self._meets(one, root)
+                if meets is not None and self._is_plain(between, one):
+                    always = max(always, one.node.start_byte)
+        return [
+            one for one in sets
+            if one.node.start_byte >= always or (one.above is not None and one.above.scope is not None)
+        ]
 
     # What is found, put into the report.
 
@@ -408,8 +538,8 @@ class Follower:
             return None
         names = set().union(*(h.error_names for h in report.handler.chain())) if report.handler else set()
         values = report.message.values if report.message is not None else []
-        if values and all(self.pack.mentions(value, names) for value in values):
-            return None
+        # It holds the text of the caught error, and maybe words as well.
+        of_error = bool(values) and all(self.pack.mentions(value, names) for value in values)
         best = unknown()
         for place, node in enumerate(held.offered[:MAX_CANDIDATES]):
             found = self.texts(node, held.above, held.node)
@@ -425,7 +555,7 @@ class Follower:
                 return found
             if found.parameters and not best.parameters:
                 best = found
-        return best
+        return None if of_error else best
 
     @staticmethod
     def _is_message(name: str, held: Held) -> bool:
@@ -449,6 +579,7 @@ class Follower:
                 replace(
                     report, message=message, written=None if here else (text.path, text.line),
                     reason=JUDGED_THERE if text.judged else None, scored=report.scored and not text.judged,
+                    accepted=text.accepted,
                 )
             )
         if not reports and report.passes:
@@ -478,6 +609,7 @@ class Follower:
         kind, _, name = report.call.rpartition(" ")
         if kind not in ("raise", "throw", "new") or self.known is None:
             return
+        name = report.made_by or name
         place = self.known.error(self.rules.path, name)
         if place is not None:
             report.reason, report.written = WRITTEN_BY_CLASS, place

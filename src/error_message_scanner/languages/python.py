@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import builtins
 import re
+from collections.abc import Iterator
 
 import tree_sitter_python
 from tree_sitter import Node
 
-from ..model import Function, Handler, Message
+from ..model import MAX_NAME, Function, Handler, Message
 from ..rules import Rules
 from .base import (
     MAX_DEPTH,
@@ -42,9 +43,10 @@ class PythonPack(LanguagePack):
         {
             "assignment", "augmented_assignment", "for_statement", "for_in_clause", "named_expression",
             "as_pattern_target", "global_statement", "nonlocal_statement", "import_statement",
-            "import_from_statement", "class_definition",
+            "import_from_statement", "class_definition", "case_pattern", "keyword_pattern", "splat_pattern",
         }
     )
+    spread_types = frozenset({"list_splat", "dictionary_splat"})
     handler_type = "except_clause"
 
     def grammar(self, extension: str = "") -> object:
@@ -78,17 +80,28 @@ class PythonPack(LanguagePack):
             names.append(name)
         return names, positions, None
 
+    def inner_functions(self, node: Node) -> Iterator[str]:
+        body = node.child_by_field_name("body")
+        for child in body.named_children if body is not None and body.type == "block" else ():
+            made = child.child_by_field_name("definition") if child.type == "decorated_definition" else child
+            if made is not None and made.type == "function_definition":
+                yield text_of(made.child_by_field_name("name"))
+
     def note(self, node: Node, state: State) -> None:
         if node.type == "class_definition":
             listed = node.child_by_field_name("superclasses")
             given = listed.named_children if listed is not None else ()
-            parents = [text_of(c) for c in given if c.type in ("identifier", "attribute")]
+            parents = [text_of(c) for c in given if c.type not in ("keyword_argument", "comment")]
             state.class_found(text_of(node.child_by_field_name("name")), parents)
         elif node.type.startswith("import_"):
             self._note_import(node, state)
         elif node.type in ("global_statement", "nonlocal_statement"):
-            for name in node.named_children:
-                state.name_set(text_of(name), node, None)
+            scope = state.above.scope if state.above is not None else None
+            for name in node.named_children if scope is not None else ():
+                outside = "global" if node.type == "global_statement" else "outer"
+                state.facts.names.outside[scope.id, text_of(name)[:MAX_NAME]] = outside
+        elif node.type.endswith("_pattern"):
+            self._note_captured(node, state)
         elif node.type == "as_pattern_target":
             self._note_targets(node, node, None, state)
         else:
@@ -98,6 +111,17 @@ class PythonPack(LanguagePack):
                 value = right if node.type in ("assignment", "named_expression") else None
                 # A loop gives its name a value before what is in it runs.
                 self._note_targets(left if node.type == "for_statement" else node, left, value, state)
+
+    @staticmethod
+    def _note_captured(node: Node, state: State) -> None:
+        """A name in a `case` is given a part of the value that fits."""
+        last = node.named_children[-1] if node.named_children else None
+        if last is not None and last.type == "as_pattern":
+            last = last.named_children[-1]
+        # `mod.NAME` has two parts and is compared with.
+        name = text_of(last) if last is not None and last.type in ("identifier", "dotted_name") else ""
+        if name.isidentifier() and name != "_":
+            state.name_set(name, node, None)
 
     def _note_targets(self, node: Node, target: Node, value: Node | None, state: State) -> None:
         waiting = [(target, value)]
@@ -113,7 +137,9 @@ class PythonPack(LanguagePack):
 
     @staticmethod
     def _note_import(node: Node, state: State) -> None:
-        module = text_of(node.child_by_field_name("module_name"))
+        module = "".join(text_of(node.child_by_field_name("module_name")).split())
+        if any(child.type == "wildcard_import" for child in node.named_children):
+            state.hands_on_all(module)
         for given in node.children_by_field_name("name"):
             alias = given.child_by_field_name("alias")
             original = text_of(given.child_by_field_name("name") if alias is not None else given)
@@ -237,17 +263,18 @@ class PythonPack(LanguagePack):
             if not mentions(text_of(raised), state.error_names()):
                 state.note_unchained(node)
         if raised.type == "call":
-            name = self._split(raised.child_by_field_name("function"))[1]
+            kind = raised.child_by_field_name("function")
+            name = self._split(kind)[1]
             arguments = self._arguments(raised)
         elif raised.type in ("identifier", "attribute") and text_of(raised)[:1].isupper():
-            name = text_of(raised).rsplit(".", 1)[-1]
+            kind, name = raised, text_of(raised).rsplit(".", 1)[-1]
             arguments = Arguments([], {}, "")
         else:
             return
         # Python keeps the caught error on a new one unless told `from None`.
         chained = state.handler is not None and text_of(cause) != "None"
         rule = state.rules.find_exception(name) or RAISED
-        state.report(node, f"raise {name}", rule, arguments, chained and rule is RAISED)
+        state.report(node, f"raise {name}", rule, arguments, chained and rule is RAISED, made_by=text_of(kind))
 
     @staticmethod
     def _split(function: Node | None) -> tuple[str, str]:

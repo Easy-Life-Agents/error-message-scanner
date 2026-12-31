@@ -180,3 +180,21 @@ def test_odd_code_does_not_slow_it_down(code):
     begun = time.process_time()
     php(code)
     assert time.process_time() - begun < 5
+
+
+@pytest.mark.parametrize(
+    "path, code, unwanted",
+    [
+        ("a.py", "def f():\n    raise ValueError('Too many failed login attempts from your address.')\n", "smaller"),
+        ("a.py", "def f():\n    raise ValueError('idna library is required for other IDs')\n", "Give it a value"),
+        ("a.php", "<?php function f($revision) { throw new X('The revision is invalid'); }", "{$revision}"),
+    ],
+)
+def test_advice_that_would_be_wrong_is_not_given(path, code, unwanted):
+    assert all(unwanted not in f.suggested_message for f in scan_source(path, code.encode()).findings)
+
+
+def test_the_value_that_the_text_names_is_shown_and_not_the_one_tested():
+    code = "def f(path, name):\n    if path:\n        raise ValueError('The name is invalid')\n"
+    [finding] = scan_source("a.py", code.encode()).findings
+    assert finding.suggested_message == "The name {name} is invalid. Check its value."

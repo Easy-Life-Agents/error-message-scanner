@@ -7,7 +7,7 @@ from tree_sitter import Node
 
 from ..model import MAX_NAME, Function, Handler, Message
 from ..rules import Rules
-from .base import CONSTRAINT, Above, Arguments, State, line_of, receiver_of, text_of
+from .base import CONSTRAINT, Above, Arguments, State, class_name, line_of, receiver_of, text_of
 from .curly import TEXT_NAME, CurlyPack
 
 BROAD = {"Exception", "Throwable"}
@@ -32,7 +32,10 @@ class JavaPack(CurlyPack):
     noted_types = class_types | {
         "variable_declarator", "assignment_expression", "enhanced_for_statement", "catch_formal_parameter",
         "resource", "update_expression", "import_declaration", "package_declaration",
+        "instanceof_expression", "type_pattern", "record_pattern_component",
     }
+    nameless_types = frozenset({"class_body"})
+    finds_by = "package"
     bare_is_member = True
     handler_type = "catch_clause"
     comment_types = frozenset({"line_comment", "block_comment"})
@@ -64,6 +67,13 @@ class JavaPack(CurlyPack):
             names.append(name)
         return names, positions, len(given)
 
+    def class_around(self, above: Above | None) -> str:
+        """The nearest class with a name: one made on the spot can use what is in it."""
+        for node in above.nodes() if above is not None and not class_name(above) else ():
+            if node.type in self.class_types:
+                return text_of(node.child_by_field_name("name"))
+        return class_name(above)
+
     def note(self, node: Node, state: State) -> None:
         kind, above = node.type, state.above
         name = text_of(node.child_by_field_name("name"))
@@ -78,10 +88,17 @@ class JavaPack(CurlyPack):
             state.imported(last, module, last)
         elif kind == "variable_declarator":
             value = node.child_by_field_name("value")
-            if above.node.type in ("field_declaration", "constant_declaration"):
+            field = above.node.type in ("field_declaration", "constant_declaration")
+            if field and above.owner is not None and above.owner.type in self.nameless_types:
+                self._note_local(name, node, value, above.owner, state)
+            elif field:
                 state.member_set(name, node, value if value is not None else node.child_by_field_name("name"))
             elif above.above is not None:
                 self._note_local(name, node, value, above.above.node, state)
+        elif kind in ("instanceof_expression", "type_pattern", "record_pattern_component"):
+            named = node.child_by_field_name("name") if kind == "instanceof_expression" else node.named_children[-1]
+            if named is not None and named.type == "identifier":
+                state.name_set(text_of(named), node, None, home=above.scope or above.node)
         elif kind == "enhanced_for_statement":
             state.name_set(name, node, None, home=node)
         elif kind == "catch_formal_parameter":
@@ -180,8 +197,8 @@ class JavaPack(CurlyPack):
     def split(self, node: Node) -> tuple[str, str]:
         return receiver_of(node.child_by_field_name("object")), text_of(node.child_by_field_name("name"))
 
-    def created_name(self, node: Node) -> str:
-        return text_of(node.child_by_field_name("type")).split("<", 1)[0].rsplit(".", 1)[-1]
+    def created_type_of(self, node: Node) -> str:
+        return text_of(node.child_by_field_name("type")).split("<", 1)[0]
 
     def add_string(self, node: Node, message: Message) -> None:
         for child in node.named_children:

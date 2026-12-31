@@ -146,6 +146,10 @@ class Report:
     passes: bool = False
     # True for one more text that the same call can report.
     again: bool = False
+    # The class of the error as the code names it, with what stands before it.
+    made_by: str = ""
+    # True when a comment beside the text gives a reason for it.
+    accepted: bool = False
 
 
 @dataclass

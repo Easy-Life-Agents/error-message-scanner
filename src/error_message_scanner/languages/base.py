@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from tree_sitter import Language, Node, Parser
 
+from ..linked import INSIDE
 from ..model import CALLER, CONSOLE, LOG, MAX_NAME, SCREEN, FileFacts, Function, Handler, Message, Report, Suppression
 from ..rules import CallRule, Rules
 from .follow import Follower, Held, Names, class_name, text_of
@@ -137,6 +138,8 @@ NOWHERE = Above(None, None)
 # What stands before a name that belongs to the class the code is in.
 OWN = {"self", "cls", "this", "$this", "static"}
 OWNER = re.compile(r"\\?[A-Za-z_][\w\\]*")
+# A class with what stands before it. Any other expression after `extends` is not known.
+CLASS = re.compile(r"[\w$.\\]+")
 EMPTY = {"''", '""', "``", "null", "None", "NULL", "undefined", "false", "False", "FALSE", "nil"}
 MAX_EMPTY = 12
 TEXT_KEYWORD = re.compile(r"(?i)^(msg|message|text|reason|detail|details|description|error)$")
@@ -152,13 +155,18 @@ class LanguagePack:
     comment_types: frozenset[str] = frozenset({"comment"})
     # Functions without a name too: each has names of its own.
     scope_types: frozenset[str] = frozenset()
+    # A body that is a class without a name of its own, unless it stands in one of `class_types`.
+    nameless_types: frozenset[str] = frozenset()
+    # True where a function inside another one can only be called in there.
+    keeps_inside = True
     # The nodes that `note` reads.
     noted_types: frozenset[str] = frozenset()
     string_types: frozenset[str] = frozenset()
     # True where a method or a field is used without saying whose it is.
     bare_is_member = False
-    # True where a function can be called from any file without naming where it comes from.
-    everywhere = False
+    # How a file names another one, see `Known`.
+    finds_by = "path"
+    spread_types: frozenset[str] = frozenset()
     joined_by = "."
     nesting_types = frozenset({"arguments", "argument_list", "assignment", "assignment_expression"})
 
@@ -208,7 +216,15 @@ class LanguagePack:
             return ""
         if owner in OWN:
             return class_name(above) or None
-        return owner.rsplit("\\", 1)[-1] if OWNER.fullmatch(owner) else None
+        return owner if OWNER.fullmatch(owner) else None
+
+    def class_around(self, above: Above | None) -> str:
+        """The class whose fields and methods can be used without saying whose they are."""
+        return class_name(above)
+
+    def inner_functions(self, node: Node) -> Iterator[str]:
+        """The names of the functions written directly in the function `node`, which it can call before that line."""
+        return iter(())
 
     mentions = staticmethod(mentions)
     placeholders = staticmethod(PLACEHOLDER.findall)
@@ -260,7 +276,10 @@ class LanguagePack:
                     continue
                 outer = above or NOWHERE
                 owner, scope, home = outer.owner, outer.scope, outer.home
-                if node.type in self.class_types:
+                if node.type in self.class_types or (
+                    node.type in self.nameless_types and outer.node is not None
+                    and outer.node.type not in self.class_types
+                ):
                     owner = home = node
                 elif node.type in self.scope_types:
                     scope = home = node
@@ -274,20 +293,31 @@ class LanguagePack:
         names, positions, arity = self.parameters(node)
         for name in names:
             facts.names.declare(node, name, parameter=True)
+        for name in self.inner_functions(node) if self.keeps_inside else ():
+            facts.names.declare(node, name)
+            facts.names.local.setdefault((node.id, name), f"{INSIDE}{node.start_byte}")
         # A function without a name leaves the one around it in place.
         if function is None or not function.name or function.node_id is not None:
             return
         function.node_id, function.positions, function.arity = node.id, positions, arity
         owner = self.function_owner(node, above)
         facts.names.functions[node.id] = function, owner
+        if owner and owner.startswith(INSIDE) and node.child_by_field_name("name") is not None:
+            facts.names.declare(above.node, function.name)
+            facts.names.local.setdefault((above.node.id, function.name), owner)
         if owner is not None and facts.links.has_room(owner, function.name):
             facts.links.functions[owner, function.name, arity] += 1
 
     def function_owner(self, node: Node, above: Above | None) -> str | None:
-        """The class of a function, or empty for one that stands alone. None when neither names it."""
-        if above is None or above.home is None or above.home != above.owner:
+        """The class of a function, or empty for one that stands alone. None when neither names it.
+
+        One inside another function has the place of that one, as only the code in there can mean it.
+        """
+        if above is None or above.home is None:
             return ""
-        return class_name(above) or None
+        if above.home == above.owner:
+            return class_name(above) or None
+        return f"{INSIDE}{above.scope.start_byte}" if self.keeps_inside else ""
 
     def _read_comments(self, found: list[tuple[Node, Handler | None]], source: bytes, facts: FileFacts) -> None:
         """Notes what each comment giving a reason covers.
@@ -343,7 +373,9 @@ class State:
         names.declare(inside or self.facts.root, name)
         names.put(name, node, value, above)
         if value is not None and value.type in self.pack.scope_types:
-            names.callable.add(name)
+            scope = above.scope if above is not None else None
+            place = (inside or self.facts.root).id, name
+            names.local[place] = f"{INSIDE}{scope.start_byte}" if scope is not None else ""
         if (inside is None or inside == self.facts.root) and not name.startswith("$"):
             names.put_member("", name, node, value, above)
 
@@ -355,10 +387,10 @@ class State:
 
     def class_found(self, name: str, parents: list[str]) -> None:
         links = self.facts.links
-        if len(name) > MAX_NAME or not links.has_room(name, *parents):
+        parents = [parent if len(parent) <= MAX_NAME and CLASS.fullmatch(parent) else "?" for parent in parents]
+        if not 0 < len(name) <= MAX_NAME or not links.has_room(name, *parents):
             return
-        short = tuple(re.split(r"[.\\]", parent)[-1] for parent in parents)
-        links.classes[name] = None if name in links.classes else short
+        links.classes[name] = None if name in links.classes else tuple(parents)
 
     def writes_error(self, node: Node) -> None:
         """Notes that the class around `node` writes the text of the error it is."""
@@ -371,23 +403,29 @@ class State:
         if len(name) <= MAX_NAME and links.has_room(name, module, original):
             links.imports[name] = module, original
 
+    def hands_on_all(self, module: str) -> None:
+        """Notes that this file gives everything of `module` to those that use it."""
+        if module and self.facts.links.has_room(module):
+            self.facts.links.stars.append(module)
+
     def follow_call(self, node: Node, receiver: str, name: str, arguments: Arguments) -> None:
         """Reports a call to a function that hands its text on as a message."""
         known, links = self.rules.known, self.facts.links
         if not name or len(name) > MAX_NAME or not (arguments.positional or arguments.named):
             return
-        module, original = links.imports.get(name, ("", name)) if not receiver else ("", name)
-        called = original if original not in ("*", "default") else name
-        if known is not None and called not in known.names:
+        if known is not None and not known.may_pass(name, self.rules.path):
             return
         arity = None
-        if not self.pack.bare_is_member:
-            owner = self.pack.owner_name(receiver, self.above)
-        else:
+        if self.pack.bare_is_member:
             arity = len(arguments.positional)
-            owner = receiver or module or class_name(self.above)
-            owner = self.pack.owner_name(owner.rsplit(".", 1)[-1] if not receiver else owner, self.above)
-        if owner is None:
+            # One brought in by its own name says its class where it was brought in.
+            module = links.imports.get(name, ("", ""))[0] if not receiver else ""
+            owner = module or self.pack.owner_name(receiver, self.above) or self.pack.class_around(self.above)
+            if receiver and self.pack.owner_name(receiver, self.above) is None:
+                return
+        else:
+            owner = self.pack.owner_name(receiver, self.above) if receiver else self._function_home(name)
+        if owner is None or (owner == receiver and owner and self._is_local(owner)):
             return
         if known is None:
             call = owner, name, arity
@@ -395,20 +433,29 @@ class State:
                 links.calls.add(call)
             return
         found = known.function(self.rules.path, owner, name, arity)
-        if found is None or (not receiver and arity is None and self._is_hidden(name)):
+        if found is None:
             return
+        spread = next((i for i, n in enumerate(arguments.positional) if n.type in self.pack.spread_types), None)
+        if spread is not None:
+            # Nobody can say here which place the arguments after it take.
+            arguments = replace(arguments, positional=arguments.positional[:spread])
         rule = found.rule()
         if arguments.pick(rule) is not None:
             call = f"{receiver}{self.pack.joined_by}{name}" if receiver else name
             self.report(node, call, rule, arguments, False, passes=True)
 
-    def _is_hidden(self, name: str) -> bool:
-        """True when a name is a parameter or a variable here, and not the function it is called after."""
+    def _function_home(self, name: str) -> str | None:
+        """Where the function called `name` here is written: empty for one of a file, None for a mere variable."""
         names = self.facts.names
         for node in self.around():
             if (node.id, name) in names.declared:
-                return names.declared[node.id, name] or name not in names.callable
-        return False
+                return None if names.declared[node.id, name] else names.local.get((node.id, name))
+        return ""
+
+    def _is_local(self, name: str) -> bool:
+        """True when a name is a variable or a parameter of a function or a block here."""
+        declared, root = self.facts.names.declared, self.facts.root.id
+        return any((node.id, name) in declared and node.id != root for node in self.around())
 
     def around(self) -> Iterator[Node]:
         """The nodes around this one, nearest first."""
@@ -474,7 +521,7 @@ class State:
 
     def report(
         self, node: Node, call: str, rule: CallRule, arguments: Arguments, has_cause: bool,
-        message: Message | None = None, passes: bool = False,
+        message: Message | None = None, passes: bool = False, made_by: str = "",
     ) -> None:
         if rule.in_catch and self.handler is None:
             return
@@ -512,7 +559,7 @@ class State:
             line_of(node), text_of(node), call, rule.goes_to, message, cause,
             self.function, self.handler, rule.scored and not unjudged, rule.listed and not silent, level,
             self.conditions(),
-            passes=passes,
+            passes=passes, made_by=made_by[:MAX_NAME],
         )
         owners = []
         if self.handler is not None:

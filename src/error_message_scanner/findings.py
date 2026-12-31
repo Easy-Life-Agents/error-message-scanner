@@ -85,19 +85,23 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
         )
 
     entries: list[tuple[MessageEntry, list[Finding]]] = []
+    # The text of each finding whose own line does not hold it.
+    elsewhere: dict[int, str] = {}
     dropped = {(f.line, f.source): f for f in findings if f.rule == "lost-cause"}
     generic = GENERIC_ERRORS if language in NAMES_ERRORS else GENERIC_EXCEPTIONS
     for report in facts.reports:
         written_path, written_line = report.written or ("", None)
         placed = {"written_path": written_path or path, "written_line": written_line} if written_line else {}
 
-        def judged(*given, add=add, placed=placed, **more) -> Finding | None:
-            return add(*given, **more, **placed)
+        def judged(*given, add=add, placed=placed, accepted=report.accepted, **more) -> Finding | None:
+            return add(*given, **more, **placed) if not accepted else None
 
         finding, reason, score, missing = _judge(report, judged, generic, language)
         lost = dropped.get((report.line, report.source))
         if lost is not None and can_judge(report):
             lost.suggested_message = finding.suggested_message if finding else better_message(report, language)
+        if finding is not None and written_line and report.message:
+            elsewhere[id(finding)] = report.message.text
         if not report.listed:
             continue
         about = [f for f in (finding, lost) if f is not None]
@@ -110,11 +114,11 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
             **placed,
         )
         entries.append((entry, about))
-    _add_fingerprints(findings)
+    _add_fingerprints(findings, elsewhere)
     for entry, about in entries:
         entry.findings = [f.fingerprint for f in about]
     messages = [entry for entry, _ in entries]
-    _add_fingerprints(messages)
+    _add_fingerprints(messages, {id(entry): entry.text or "" for entry in messages if entry.written_line})
     return sorted(findings, key=lambda f: f.line), sorted(messages, key=lambda m: m.line)
 
 
@@ -177,12 +181,15 @@ def _join(parts: Sequence[str], last: str = "or") -> str:
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + f" {last} " + parts[-1]
 
 
-def _add_fingerprints(items: list[Finding] | list[MessageEntry]) -> None:
-    """Names each one by what it is, not by its line, so moved code keeps its name."""
+def _add_fingerprints(items: list[Finding] | list[MessageEntry], elsewhere: dict[int, str]) -> None:
+    """Names each one by what it is, not by its line, so moved code keeps its name.
+
+    A text that is written in another place belongs to the name, for it can change while the call does not.
+    """
     seen: Counter[str] = Counter()
     for item in items:
         source = " ".join(item.source.split())
         kind = item.rule if isinstance(item, Finding) else "message"
-        key = "\0".join((kind, item.path, item.function, source))
+        key = "\0".join((kind, item.path, item.function, source, *filter(None, (elsewhere.get(id(item)),))))
         seen[key] += 1
         item.fingerprint = hashlib.sha256(f"{key}\0{seen[key]}".encode("utf-8", "surrogateescape")).hexdigest()[:20]

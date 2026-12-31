@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 import tree_sitter_javascript
 from tree_sitter import Node
@@ -16,6 +17,7 @@ FUNCTIONS = {"arrow_function", "function_expression"}
 SHOWN = CallRule(names=frozenset(), goes_to=SCREEN, text_only=True, in_catch=True)
 SHOWN_PROPERTIES = {"textContent", "innerText", "innerHTML"}
 MAX_ARGUMENTS = 10
+EXPORTS = {"exports", "module.exports"}
 HOLDERS = {"variable_declarator", "pair", "assignment_expression", "field_definition", "public_field_definition"}
 MESSAGE_KEYS = {"error", "message", "detail", "msg"}
 
@@ -32,8 +34,10 @@ class JavaScriptPack(CurlyPack):
     noted_types = class_types | {
         "variable_declarator", "assignment_expression", "augmented_assignment_expression", "for_in_statement",
         "catch_clause", "update_expression", "import_statement", "enum_declaration", "public_field_definition",
-        "field_definition",
+        "field_definition", "export_statement",
     }
+    finds_by = "module"
+    spread_types = frozenset({"spread_element"})
     handler_type = "catch_clause"
     call_type = "call_expression"
     created_type = "new_expression"
@@ -106,8 +110,20 @@ class JavaScriptPack(CurlyPack):
 
     def function_owner(self, node: Node, above: Above | None) -> str | None:
         around = above.node.type if above is not None else ""
+        if around == "assignment_expression":
+            left = above.node.child_by_field_name("left")
+            if text_of(left.child_by_field_name("object")) in EXPORTS:
+                return ""
+            if left.type != "identifier":
+                return None
         # A method of an object is called through a name that this program does not follow.
         return None if around in ("object", "pair") else super().function_owner(node, above)
+
+    def inner_functions(self, node: Node) -> Iterator[str]:
+        body = node.child_by_field_name("body")
+        for child in body.named_children if body is not None and body.type == "statement_block" else ():
+            if child.type in ("function_declaration", "generator_function_declaration"):
+                yield text_of(child.child_by_field_name("name"))
 
     def note(self, node: Node, state: State) -> None:
         kind, above = node.type, state.above
@@ -122,6 +138,8 @@ class JavaScriptPack(CurlyPack):
                 )
         elif kind == "import_statement":
             self._note_import(node, state)
+        elif kind == "export_statement":
+            self._note_export(node, state)
         elif kind == "enum_declaration":
             self._note_object(node, node.child_by_field_name("body"), state)
         elif kind == "variable_declarator":
@@ -142,7 +160,7 @@ class JavaScriptPack(CurlyPack):
             if left is not None and left.type in ("object_pattern", "array_pattern"):
                 for name in self._names(left):
                     state.facts.names.put(name, node, None, above)
-            elif left is not None and text_of(left.child_by_field_name("object")) in ("exports", "module.exports"):
+            elif left is not None and text_of(left.child_by_field_name("object")) in EXPORTS:
                 state.facts.names.put_member("", text_of(left.child_by_field_name("property")), node, value, above)
             else:
                 self.note_changed(node, left, value, state)
@@ -196,6 +214,24 @@ class JavaScriptPack(CurlyPack):
                 key = child.child_by_field_name("key") or child.child_by_field_name("name")
                 value = child.child_by_field_name("value")
                 state.facts.names.put_member(name, text_of(key).strip("'\""), child, value, state.above)
+
+    @staticmethod
+    def _note_export(node: Node, state: State) -> None:
+        """What a file hands on from another one: `export {fail} from './errors'`."""
+        module = text_of(node.child_by_field_name("source")).strip("'\"")
+        if not module:
+            return
+        clause = next((c for c in node.named_children if c.type in ("export_clause", "namespace_export")), None)
+        if clause is None:
+            state.hands_on_all(module)
+        elif clause.type == "namespace_export":
+            state.imported(text_of(clause.named_children[0]), module, "*")
+        else:
+            for one in clause.named_children:
+                if one.type == "export_specifier":
+                    name = text_of(one.child_by_field_name("name"))
+                    alias = one.child_by_field_name("alias")
+                    state.imported(text_of(alias) if alias is not None else name, module, name)
 
     @staticmethod
     def _note_import(node: Node, state: State) -> None:
@@ -281,8 +317,8 @@ class JavaScriptPack(CurlyPack):
             return receiver_of(function.child_by_field_name("object")), name
         return "", text_of(function) if function is not None and function.type == "identifier" else ""
 
-    def created_name(self, node: Node) -> str:
-        return text_of(node.child_by_field_name("constructor")).rsplit(".", 1)[-1]
+    def created_type_of(self, node: Node) -> str:
+        return text_of(node.child_by_field_name("constructor"))
 
     def add_string(self, node: Node, message: Message) -> None:
         for child in node.named_children:

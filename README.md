@@ -110,6 +110,9 @@ A message is often not in the call that reports it. The scanner follows the name
 
 The report then says where the text is written. It goes on until nothing new is found.
 
+A name from another file is only followed when the code says which file it comes from, by an import, a namespace or a
+package.
+
 It never guesses. A message stays `not-judged` when its text comes from a database, a server or a person, is put
 together step by step, is picked from a list, or when a name could mean two functions or classes.
 

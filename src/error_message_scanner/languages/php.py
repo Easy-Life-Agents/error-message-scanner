@@ -45,17 +45,22 @@ class PhpPack(LanguagePack):
     name = "PHP"
     extensions = (".php", ".phtml", ".inc", ".module", ".install", ".theme", ".profile", ".engine")
     rule_pack = "php"
-    class_types = frozenset({"class_declaration", "trait_declaration", "enum_declaration", "interface_declaration"})
+    class_types = frozenset(
+        {"class_declaration", "trait_declaration", "enum_declaration", "interface_declaration", "anonymous_class"}
+    )
     function_types = frozenset({"function_definition", "method_declaration"})
     scope_types = function_types | {"anonymous_function", "arrow_function"}
     string_types = frozenset({"string", "encapsed_string", "heredoc", "nowdoc"})
-    noted_types = class_types | {
+    noted_types = class_types | function_types | {
         "assignment_expression", "augmented_assignment_expression", "reference_assignment_expression",
         "foreach_statement", "catch_clause", "global_declaration", "static_variable_declaration", "const_element",
         "property_element", "property_promotion_parameter", "enum_case", "namespace_use_declaration",
-        "namespace_definition",
+        "namespace_definition", "anonymous_function_use_clause",
     }
-    everywhere = True
+    finds_by = "namespace"
+    # A function inside another one is there for all code once that one has run.
+    keeps_inside = False
+    spread_types = frozenset({"variadic_unpacking"})
     joined_by = "->"
     handler_type = "catch_clause"
 
@@ -83,10 +88,7 @@ class PhpPack(LanguagePack):
         return names, positions, None
 
     def hides(self, node: Node, name: str) -> bool:
-        if node.type == "anonymous_function":
-            brought = next((c for c in node.named_children if c.type == "anonymous_function_use_clause"), None)
-            return name not in {text_of(c) for c in (brought.named_children if brought is not None else ())}
-        return node.type in self.function_types
+        return node.type in self.function_types or node.type == "anonymous_function"
 
     def note(self, node: Node, state: State) -> None:
         kind = node.type
@@ -94,6 +96,14 @@ class PhpPack(LanguagePack):
             base = next((c for c in node.named_children if c.type == "base_clause"), None)
             parents = [text_of(c) for c in (base.named_children if base is not None else ())]
             state.class_found(text_of(node.child_by_field_name("name")), parents)
+        elif kind in self.function_types:
+            listed = node.child_by_field_name("parameters")
+            for place, child in enumerate(listed.named_children if listed is not None else ()):
+                if child.child_by_field_name("reference_modifier") is not None:
+                    name = text_of(node.child_by_field_name("name"))[:MAX_NAME]
+                    state.facts.names.changing.add((name, place))
+        elif kind == "anonymous_function_use_clause":
+            self._note_brought_in(node, state)
         elif kind == "namespace_definition":
             state.facts.links.module = text_of(node.child_by_field_name("name"))[:MAX_NAME]
         elif kind == "namespace_use_declaration":
@@ -121,6 +131,16 @@ class PhpPack(LanguagePack):
             value = node.child_by_field_name("right") if kind == "assignment_expression" else None
             if left is not None:
                 self._note_targets(node, left, value, state)
+
+    @staticmethod
+    def _note_brought_in(node: Node, state: State) -> None:
+        """`use ($copy, &$same)`: the variables from outside that a function without a name can use."""
+        scope, names = state.above.node, state.facts.names
+        for child in node.named_children:
+            if child.type == "variable_name":
+                names.put_copy(scope, text_of(child), child, state.above.above)
+            elif child.type == "by_ref":
+                names.outside[scope.id, text_of(child).lstrip("& ")[:MAX_NAME]] = "outer"
 
     @staticmethod
     def _default(node: Node) -> Node | None:
@@ -185,7 +205,7 @@ class PhpPack(LanguagePack):
 
     def reference(self, node: Node) -> tuple[str, str] | None:
         if node.type in ("variable_name", "name", "qualified_name"):
-            return "", text_of(node).rsplit("\\", 1)[-1]
+            return "", text_of(node)
         if node.type == "class_constant_access_expression" and len(node.named_children) == 2:
             return text_of(node.named_children[0]), text_of(node.named_children[1])
         if node.type == "scoped_property_access_expression":
@@ -255,6 +275,9 @@ class PhpPack(LanguagePack):
     def _visit_call(self, node: Node, state: State) -> None:
         receiver, name = self._split(node)
         arguments = self._arguments(node.child_by_field_name("arguments"))
+        for place, given in enumerate(arguments.positional):
+            if given.type == "variable_name":
+                state.facts.names.given.append((name, place, given, state.above))
         rule = state.rules.find_call(receiver, name, arguments)
         if self._is_notice(node):
             state.report(node, name, NOTED, arguments, False)
@@ -323,7 +346,8 @@ class PhpPack(LanguagePack):
             return
         name, arguments = self._created(thrown)
         rule = state.rules.find_exception(name) or RAISED
-        state.report(node, f"throw {name}", rule, arguments, False)
+        kind = next((text_of(c) for c in thrown.named_children if c.type == "qualified_name"), name)
+        state.report(node, f"throw {name}", rule, arguments, False, made_by=kind)
 
     def _created(self, node: Node) -> tuple[str, Arguments]:
         name = next((text_of(c) for c in node.named_children if c.type in ("name", "qualified_name")), "")
