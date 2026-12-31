@@ -143,6 +143,7 @@ The code is only read, but it can be written to slow a scan down or to fool whoe
   parser, is given up. Each is named as not checked, and the other files are still read.
 - A whole scan stops after 30 minutes and names the files it did not reach. `--time-limit` changes that, in seconds.
 - What one file and one whole scan can add to a report is limited, and the report says when that happens.
+- A baseline is not written through a link in the folder scanned, or in the Git repository that folder is part of.
 - The JSON holds pieces of the source as they are, which can include a password written in the code, or HTML. Escape
   every value before you show it on a page, and keep the report as private as the code.
 - A program that starts the scan for somebody else should set its own time and memory limits as well. To stop a scan,

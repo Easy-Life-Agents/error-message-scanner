@@ -57,7 +57,9 @@ def test_which_classes_are_errors(parent, is_error):
     assert found_rules == (["vague-message"] if is_error else [])
 
 
-@pytest.mark.parametrize("content", [b"<?xml version='1.0'?><TS/>", b"\xef\xbb\xbf<!DOCTYPE TS><TS/>", b"G\x00\x01"])
+@pytest.mark.parametrize(
+    "content", [b"<?xml version='1.0'?><TS/>", b"\xef\xbb\xbf<!DOCTYPE TS><TS/>", (b"G\0\1" + b"x" * 185) * 6]
+)
 def test_other_files_named_ts_are_left_alone(tmp_path, content):
     (tmp_path / "a.ts").write_bytes(content)
     assert language_of(tmp_path / "a.ts") is None

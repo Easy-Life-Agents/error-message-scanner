@@ -429,7 +429,7 @@ def test_a_scan_ends_at_its_time_limit():
 @pytest.mark.parametrize("apart", [True, False])
 def test_files_not_reached_are_named(tmp_path, apart):
     (tmp_path / "a.py").write_text("x = 1\n")
-    result = scan(tmp_path, apart=apart, seconds=0.000001)
+    result = scan(tmp_path / "a.py", apart=apart, seconds=0.000001)
     assert result.problems == ["a.py: not reached before the time limit of the whole scan"]
     assert not scan(tmp_path, apart=apart, seconds=0).problems
 
@@ -593,12 +593,20 @@ def test_a_baseline_is_not_written_through_a_linked_folder(tmp_path, capsys):
     scanned.mkdir()
     (scanned / "dir").symlink_to(outside)
     assert main([str(scanned), "--write-baseline", str(scanned / "dir" / "errors.json")]) == 2
-    assert "dir in the scanned folder is a link" in capsys.readouterr().err
+    assert "dir in the scanned code is a link" in capsys.readouterr().err
     assert not os.listdir(outside)
     # A link the person made elsewhere is their own.
     (tmp_path / "mine").symlink_to(outside)
     assert main([str(scanned), "--write-baseline", str(tmp_path / "mine" / "errors.json")]) == 0
     assert os.listdir(outside) == ["errors.json"]
+
+
+def test_a_home_folder_kept_in_git_is_not_the_code_scanned(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for folder in (".git", "scanned", "outside"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "mine").symlink_to("outside")
+    assert main([str(tmp_path / "scanned"), "--write-baseline", str(tmp_path / "mine" / "errors.json")]) == 0
 
 
 def test_a_baseline_too_large_to_read_is_not_written(tmp_path, monkeypatch, capsys):
@@ -629,3 +637,150 @@ def test_a_link_put_in_place_of_a_file_is_not_followed(tmp_path):
     # The one file a person names may be a link.
     named = scan(tmp_path / "a.py")
     assert not named.problems and named.languages["Python"] == 1
+
+
+def test_a_time_limit_of_years_is_no_fault(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    assert main([str(tmp_path), "--time-limit", "999999999"]) == 0
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the memory limit is for Linux")
+@pytest.mark.parametrize("jobs", [4, 64])
+def test_a_large_program_can_ask_for_a_scan(tmp_path, jobs):
+    for number in range(scan_module.PARALLEL_FROM):
+        (tmp_path / f"a{number}.py").write_text("x = 1\n" * 2_000)
+    code = (
+        "import mmap, sys\nfrom pathlib import Path\nfrom error_message_scanner.scan import scan\n"
+        "held = mmap.mmap(-1, 5_000_000_000, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS | mmap.MAP_NORESERVE)\n"
+        "done = scan(Path(sys.argv[1]), jobs=int(sys.argv[2]))\nprint(len(done.problems), done.languages.total())\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path), str(jobs)], capture_output=True, text=True, env=HERE, timeout=60,
+        check=False,
+    )
+    assert done.stdout == f"0 {scan_module.PARALLEL_FROM}\n", done.stderr
+
+
+def test_the_time_limit_covers_the_listing(tmp_path):
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    result = scan(tmp_path, seconds=0.0000001)
+    assert result.problems == [
+        f"{tmp_path}: this folder and those after it were not listed, the time limit of the whole scan was over"
+    ]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems do not make copies")
+def test_a_program_with_threads_is_not_copied():
+    done = threading.Event()
+    thread = threading.Thread(target=done.wait)
+    assert workers._context().get_start_method() == "fork"
+    thread.start()
+    try:
+        assert workers._context().get_start_method() == "forkserver"
+    finally:
+        done.set()
+        thread.join()
+
+
+def _never_ready(*_):
+    os._exit(3)
+
+
+def test_workers_that_die_at_once_are_not_started_forever(monkeypatch):
+    monkeypatch.setattr(workers, "_work", _never_ready)
+    assert list(workers.run(str, [1, 2, 3], 2, 5, _lost)) == ["1", "2", "3"]
+
+
+def _process(_):
+    time.sleep(0.05)
+    return os.getpid()
+
+
+def test_the_work_is_shared():
+    assert len(set(workers.run(_process, list(range(100)), 4, 5, _lost))) == 4
+
+
+def _long_names(folder, count):
+    for _ in range(3):
+        folder = folder / ("d" * 200)
+    folder.mkdir(parents=True)
+    for number in range(count):
+        (folder / f"{number}.py").symlink_to("nowhere")
+    return folder
+
+
+def test_long_names_cannot_fill_the_report(tmp_path, monkeypatch):
+    _long_names(tmp_path, 50)
+    monkeypatch.setattr(scan_module, "MAX_NAMED", 10_000)
+    result = scan(tmp_path)
+    assert len(result.links) == 16
+    assert result.problems == ["34 more paths are not named here, the list was already too long"]
+
+
+def test_long_names_cannot_fill_the_memory(tmp_path, monkeypatch):
+    folder = _long_names(tmp_path, 50)
+    (folder / "z").mkdir()
+    (folder / "z" / "a.py").write_text("x = 1\n")
+    monkeypatch.setattr(scan_module, "MAX_LISTED", 10_000)
+    result = scan(tmp_path)
+    assert len(result.problems) == 1 and "/z: this folder and those after it were not listed" in result.problems[0]
+
+
+@pytest.mark.parametrize("name", ["a.html", "a.twig", "a.svelte"])
+def test_broken_tags_never_hide_the_rest_without_a_word(name):
+    page = "%s<script>try { save(); } catch (e) { }</script>"
+    assert [f.rule for f in scan_source(name, (page % ("</>" * 50)).encode()).findings] == ["silent-catch"]
+    found = scan_source(name, (page % ("</ " * 50)).encode())
+    assert found.findings or found.partly_read
+
+
+def test_a_zero_byte_does_not_hide_a_file(tmp_path):
+    (tmp_path / "a.ts").write_bytes(b"// \0\ntry { save(); } catch (e) { }\n")
+    (tmp_path / "video.ts").write_bytes((b"G\0" + b"\xff" * 186) * 10)
+    (tmp_path / "timed.ts").write_bytes((b"\0\0\0\0G" + b"\xff" * 187) * 10)
+    result = scan(tmp_path)
+    assert [f.path for f in result.findings] == ["a.ts"]
+    assert result.languages.total() == 1 and not result.problems
+
+
+@pytest.mark.parametrize("scanned", ["repo/src", "repo/src/a.py", "alias", "alias/src"])
+@pytest.mark.parametrize("written", ["repo/out/e.json", "alias/out/e.json", "repo/out/../e.json"])
+def test_a_link_beside_the_folder_scanned_is_not_followed_either(tmp_path, scanned, written, capsys):
+    (tmp_path / "repo" / "src").mkdir(parents=True)
+    (tmp_path / "repo" / ".git").mkdir()
+    (tmp_path / "repo" / "src" / "a.py").write_text("x = 1\n")
+    (tmp_path / "victim").mkdir()
+    (tmp_path / "repo" / "out").symlink_to("../victim")
+    (tmp_path / "alias").symlink_to("repo")
+    assert main([str(tmp_path / scanned), "--write-baseline", str(tmp_path) + "/" + written]) == 2
+    assert "out in the scanned code is a link" in capsys.readouterr().err
+    assert not os.listdir(tmp_path / "victim") and not (tmp_path / "e.json").exists()
+
+
+def test_a_long_error_name_is_not_repeated_in_full():
+    code = "try{a()}catch(" + "e" * 100_000 + '){console.error("x");console.error("x")}'
+    assert all(len(f.suggestion) < 1_000 for f in scan_source("a.js", code.encode()).findings)
+
+
+def test_a_very_deep_folder_is_read(tmp_path):
+    here = os.open(tmp_path, os.O_RDONLY)
+    for _ in range(1_200):
+        os.mkdir("d", dir_fd=here)
+        inside = os.open("d", os.O_RDONLY, dir_fd=here)
+        os.close(here)
+        here = inside
+    with os.fdopen(os.open("a.py", os.O_WRONLY | os.O_CREAT, dir_fd=here), "w") as opened:
+        opened.write("x = 1\n")
+    os.close(here)
+    result = scan(tmp_path)
+    assert result.languages["Python"] == 1 and not result.problems
+
+
+def test_a_folder_swapped_for_a_link_is_not_followed(tmp_path):
+    (tmp_path / "private").mkdir()
+    (tmp_path / "private" / "a.py").write_text("raise Exception('secret')\n")
+    (tmp_path / "sub").symlink_to("private")
+    given = (str(tmp_path / "sub" / "a.py"), "sub/a.py", (), "Python", True)
+    assert "replaced by a link while the scan ran" in scan_module._scan_file(given).problem
+    # A folder the person names may be a link, or be under one.
+    assert scan(tmp_path / "sub").languages["Python"] == 1

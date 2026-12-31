@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from .languages.base import mentions
-from .model import SCREEN, Report
+from .model import MAX_NAME, SCREEN, Report
 
 ACTION = "what was being done"
 ITEM = "which item"
@@ -122,5 +122,5 @@ def suggest(report: Report) -> str:
     if report.goes_to == SCREEN:
         return f"{start}. [what to do next] -- and put the cause in the log."
     names = sorted(report.handler.error_names) if report.handler else []
-    cause = "{" + names[0] + "}" if names else "[the cause]"
+    cause = "{" + names[0][:MAX_NAME] + "}" if names else "[the cause]"
     return f"{start}: {cause}. [what to do next]"
