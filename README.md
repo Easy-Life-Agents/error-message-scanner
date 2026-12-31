@@ -162,8 +162,8 @@ together step by step, is picked from a list, or when a name could mean two func
 Useful options:
 
 - `--language PHP` checks one language. It may be repeated.
-- `--exclude '*/tests'` leaves out every folder named `tests`. It may be repeated. The report says how much was left
-  out, and names a pattern that matched nothing.
+- `--exclude '*/tests'` leaves out every folder named `tests` when a folder is scanned. It may be repeated. The report
+  says how much was left out, and names a pattern that matched nothing.
 - `--format json` gives output for another program.
 - `--color never` leaves the color out. In a terminal the code looks as it does in the dark theme of VS Code. A file, a
   pipe, the log of a build (`CI` is set) and an older Windows console get plain text, and so does everything when

@@ -282,7 +282,7 @@ def test_a_baseline_respects_the_rights_of_the_file(tmp_path, capsys):
     folder.chmod(0o555)
     try:
         baseline.write(file, [])
-        assert baseline.read(file) == set()
+        assert baseline.read(file).names == set()
     finally:
         folder.chmod(0o755)
 

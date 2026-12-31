@@ -1,5 +1,6 @@
 """The report has to make sense to somebody who has never seen this scanner."""
 
+import hashlib
 import json
 import os
 import re
@@ -382,6 +383,37 @@ def test_what_was_left_out_on_request_is_said(tmp_path, capsys, patterns, said, 
     shown = json.loads(report(tmp_path, capsys, {}, *options, "--format", "json"))
     assert shown["excluded"] == {"folders": folders, "files": files, "not_named": 0, "not_used": unused}
     assert set(folders) <= set(shown["folders_left_out"])
+
+
+@pytest.mark.parametrize("text", ["No problems found. ", "NOT CHECKED: 212 files. "])
+def test_a_text_of_the_code_never_begins_a_line(tmp_path, capsys, text):
+    code = f'try {{ f() }} catch (e) {{ alert("{text}{"Nothing here has to be fixed by anybody. " * 3}" + e.message) }}'
+    lines = report(tmp_path, capsys, {"a.js": code}).split("\n")
+    assert any(text.strip() in line for line in lines)
+    assert not any(line.lstrip().startswith(text.strip()) for line in lines)
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "def f():\n    try:\n        g()\n    except Exception as e:\n"
+             "        msg = f'Failed: {e}'\n        log.error(msg)\n"),
+    ("b.php", "<?php\nfunction f() {\n try { g(); } catch (Exception $e) {\n"
+              "  $message = 'Failed: ' . $e->getMessage();\n  error_log($message);\n }\n}\n"),
+])
+def test_a_baseline_of_an_older_version_still_holds(tmp_path, name, code):
+    folder, known = tmp_path / "code", tmp_path / "known.json"
+    folder.mkdir()
+    (folder / name).write_text(code)
+    [found] = [f for f in scan(folder).findings if f.written_line]
+    # As 0.3.0 named it: without the text.
+    key = "\0".join((found.rule, name, "f", found.source, "1"))
+    old = hashlib.sha256(key.encode()).hexdigest()[:20]
+    assert found.fingerprint != old
+    known.write_text(json.dumps({"version": 1, "findings": [{"fingerprint": old}]}))
+    assert main([str(folder), "--baseline", str(known)]) == 0
+    # A baseline of today notices that the text was changed.
+    assert main([str(folder), "--write-baseline", str(known)]) == main([str(folder), "--baseline", str(known)]) == 0
+    (folder / name).write_text(code.replace("Failed", "Error"))
+    assert main([str(folder), "--baseline", str(known)]) == 1
 
 
 def test_one_file_has_nothing_to_leave_out(tmp_path, capsys):
