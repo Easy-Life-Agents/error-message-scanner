@@ -332,7 +332,8 @@ def test_every_problem_says_who_gets_the_message(tmp_path, capsys, rule, who):
 
 def test_the_list_of_messages_says_who_gets_each(tmp_path, capsys):
     text = report(tmp_path, capsys, {
-        "a.js": "function f() { throw new Error('Failed') }\ntry { f() } catch (e) { alert('Something went wrong') }\nconsole.error('Failed')\n",
+        "a.js": "function f() { throw new Error('Failed') }\ntry { f() } catch (e) { alert('Something went wrong') }\n"
+                "console.error('Failed')\n",
     }, "--all-messages")
     assert 'line 1, with a problem, for another part of the program: throw Error  "Failed"' in text
     assert "line 2, with a problem, for the person using the program: alert" in text
