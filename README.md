@@ -392,7 +392,7 @@ In GitHub Actions:
 - run: error-message-scanner . --baseline errors.json
 ```
 
-Add `@` and a version to the address, such as `.git@0.5.0`, to stay on one version. In a PHP project the Composer
+Add `@` and a version to the address, such as `.git@0.6.0`, to stay on one version. In a PHP project the Composer
 package does the same with `vendor/bin/error-message-scanner . --baseline errors.json`.
 
 To check only the work of a branch, compare it with the commit it began at. The build then needs the older commits as
