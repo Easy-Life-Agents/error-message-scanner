@@ -191,6 +191,11 @@ class CurlyPack(LanguagePack):
         offered = arguments.positional[rule.message :]
         return next((a for a in offered if self.holds_text(a, rules)), offered[0] if offered else None)
 
+    def called(self, node: Node) -> tuple[str, str, int] | None:
+        if node.type != self.call_type:
+            return None
+        return *self.split(node), len(self.arguments(node.child_by_field_name("arguments")).positional)
+
     def choices(self, node: Node, rules: Rules) -> tuple[list[Node], list[str]] | None:
         if node.type in self.wrapping_types and node.named_children:
             return [self.unwrap(node)], []

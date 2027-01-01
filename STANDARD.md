@@ -1,6 +1,6 @@
 # Error messages that can be acted on
 
-**Draft 1, 31 December 2026.** This is a proposal, written so that it can be discussed, tested and changed. No
+**Draft 2, 1 January 2027.** This is a proposal, written so that it can be discussed, tested and changed. No
 standards body has adopted it.
 
 Many programs fail with a message such as "Save failed". Whoever reads it, a person or a program that repairs code,
@@ -73,6 +73,13 @@ found.
 
 **EM-9.** The next step MUST be something that the reader can do. "Contact your administrator" is one only when the
 reader has one, and when the message says what to tell them.
+
+**EM-21.** When something was being deleted, saved, sent or paid, the message SHOULD say what happened to it. Nobody
+should have to guess whether the data is still there or whether a second try pays twice. When only a part was done, it
+says which part. When that is not known, EM-8 holds for it as well.
+
+> Nothing was deleted, because no backup could be made: no folder is set for backups. Set one under Settings, then try
+> again.
 
 ## 3. A message fits its reader
 
@@ -160,7 +167,7 @@ catch (StoreLocked $error) {
 A program can say which level it meets, for a named version of this document.
 
 - **Level 1, nothing is lost:** EM-1 to EM-4, EM-10 and EM-11.
-- **Level 2, a message helps:** level 1, and EM-5 to EM-9 and EM-20.
+- **Level 2, a message helps:** level 1, and EM-5 to EM-9, EM-20 and EM-21.
 - **Level 3, a message can be worked with:** every rule.
 
 ## How it can be checked
@@ -170,7 +177,7 @@ A program can say which level it meets, for a named version of this document.
 | EM-1, EM-2, EM-3 | Yes, from the code | Whether a reason given in a comment is a good one |
 | EM-4 | In part | Errors that only show when the program runs |
 | EM-5, EM-6, EM-20 | In part, from the words and values in the message | Whether the message is true |
-| EM-7, EM-8, EM-9 | No | All of it |
+| EM-7, EM-8, EM-9, EM-21 | No | All of it |
 | EM-10 | Yes, where the code shows who sees the message | Messages handed over in another way |
 | EM-11 | In part, by the names of the values | What the values hold |
 | EM-12 to EM-19 | Not by this scanner yet | All of it |
@@ -207,3 +214,4 @@ number and is listed below.
 | Draft | Date | Change |
 |---|---|---|
 | 1 | 31 December 2026 | First text |
+| 2 | 1 January 2027 | EM-21 added: what happened to the data |

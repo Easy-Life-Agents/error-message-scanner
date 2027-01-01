@@ -213,6 +213,11 @@ class PhpPack(LanguagePack):
             return None
         return [arguments.positional[at]], self.telling_values(arguments.positional[at + 1 :])
 
+    def called(self, node: Node) -> tuple[str, str, int] | None:
+        if node.type not in CALLS:
+            return None
+        return *self._split(node), len(self._arguments(node.child_by_field_name("arguments")).positional)
+
     def reference(self, node: Node) -> tuple[str, str] | None:
         if node.type in ("variable_name", "name", "qualified_name"):
             return "", text_of(node)

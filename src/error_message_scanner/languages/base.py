@@ -24,7 +24,7 @@ from ..model import (
     Suppression,
 )
 from ..rules import CallRule, Rules
-from .follow import TWO_PLACES, Follower, Held, Names, class_name, text_of
+from .follow import OWN, TWO_PLACES, Follower, Held, Names, Valued, class_name, text_of
 
 ACCEPT = re.compile(r"error-scan:\s*ok\b[\s:-]*+(?!<your reason>)(.*)", re.IGNORECASE)
 
@@ -150,9 +150,11 @@ class Above:
 
 
 NOWHERE = Above(None, None)
+RETURN = "return_statement"
+# A function that is one expression, whose value it gives back.
+SHORT = "arrow_function"
+BLOCK = {"statement_block", "compound_statement"}
 JOINS = {"binary_expression", "binary_operator"}
-# What stands before a name that belongs to the class the code is in.
-OWN = {"self", "cls", "this", "$this", "static"}
 OWNER = re.compile(r"\\?[A-Za-z_][\w\\]*")
 # A class with what stands before it. Any other expression after `extends` is not known.
 CLASS = re.compile(r"[\w$.\\]+")
@@ -226,6 +228,28 @@ class LanguagePack:
         """The name that `node` is, after what it belongs to: empty, a class, or `self` and its like."""
         return None
 
+    def called(self, node: Node) -> tuple[str, str, int] | None:
+        """For a call: what it is made on, the name of the function and the number of arguments."""
+        return None
+
+    def meant(
+        self, facts: FileFacts, above: Above | None, receiver: str, name: str, count: int
+    ) -> tuple[str, int | None] | None:
+        """The class or module of the function called, and its number of parameters where that tells it apart."""
+        names = facts.names
+        if self.bare_is_member:
+            of = self.owner_name(receiver, above)
+            if receiver and of is None:
+                return None
+            # One brought in by its own name says its class where it was brought in.
+            module = facts.links.imports.get(name, ("", ""))[0] if not receiver else ""
+            owner, arity = module or of or self.class_around(above), count
+        else:
+            owner, arity = self.owner_name(receiver, above) if receiver else names.function_home(name, above), None
+        if owner is None or (owner == receiver and owner and names.is_local(owner, above, facts.root.id)):
+            return None
+        return owner, arity
+
     def owner_name(self, owner: str, above: Above | None) -> str | None:
         """The class or module that stands before a name. None when that is not known."""
         if not owner:
@@ -282,6 +306,8 @@ class LanguagePack:
             if node.type in self.noted_types:
                 self.note(node, state)
             self.visit(node, state)
+            if node.type == RETURN or (above is not None and above.node.type == SHORT):
+                self._note_returned(node, above, facts)
             if rules.search is not None:
                 self._look_for(node, state)
             if node.child_count:
@@ -367,6 +393,17 @@ class LanguagePack:
             facts.names.local.setdefault((above.node.id, function.name), owner)
         if owner is not None and facts.links.has_room(owner, function.name):
             facts.links.functions[owner, function.name, arity] += 1
+
+    def _note_returned(self, node: Node, above: Above | None, facts: FileFacts) -> None:
+        """Notes the value that a function gives back. A short one, such as `() => text`, is that value itself."""
+        scope = above.scope if above is not None else None
+        if node.type == RETURN:
+            value = next((c for c in node.named_children if c.type not in self.comment_types), None)
+        else:
+            body = above.node.child_by_field_name("body")
+            value = node if node == body and node.type not in BLOCK else None
+        if scope is not None and value is not None:
+            facts.names.returned[scope.id].append((value, node, above))
 
     def function_owner(self, node: Node, above: Above | None) -> str | None:
         """The class of a function, or empty for one that stands alone. None when neither names it.
@@ -484,18 +521,10 @@ class State:
             return
         if known is not None and not known.may_pass(name, self.rules.path):
             return
-        arity = None
-        if self.pack.bare_is_member:
-            arity = len(arguments.positional)
-            # One brought in by its own name says its class where it was brought in.
-            module = links.imports.get(name, ("", ""))[0] if not receiver else ""
-            owner = module or self.pack.owner_name(receiver, self.above) or self.pack.class_around(self.above)
-            if receiver and self.pack.owner_name(receiver, self.above) is None:
-                return
-        else:
-            owner = self.pack.owner_name(receiver, self.above) if receiver else self._function_home(name)
-        if owner is None or (owner == receiver and owner and self._is_local(owner)):
+        meant = self.pack.meant(self.facts, self.above, receiver, name, len(arguments.positional))
+        if meant is None:
             return
+        owner, arity = meant
         if known is None:
             call = owner, name, arity
             if call not in links.calls and links.has_room(owner, name):
@@ -520,19 +549,6 @@ class State:
                     report.reason = TWO_PLACES
                     for handler in self.handler.chain() if self.handler is not None else ():
                         handler.reports = [one for one in handler.reports if one is not report]
-
-    def _function_home(self, name: str) -> str | None:
-        """Where the function called `name` here is written: empty for one of a file, None for a mere variable."""
-        names = self.facts.names
-        for node in self.around():
-            if (node.id, name) in names.declared:
-                return None if names.declared[node.id, name] else names.local.get((node.id, name))
-        return ""
-
-    def _is_local(self, name: str) -> bool:
-        """True when a name is a variable or a parameter of a function or a block here."""
-        declared, root = self.facts.names.declared, self.facts.root.id
-        return any((node.id, name) in declared and node.id != root for node in self.around())
 
     def around(self) -> Iterator[Node]:
         """The nodes around this one, nearest first."""
@@ -657,6 +673,9 @@ class State:
         self.facts.reports.append(report)
         for handler in owners:
             handler.reports.append(report)
+        if picked is not None and not no_text and report.scored and message.values:
+            behind = [n for n in arguments.positional if n.start_byte > picked.end_byte]
+            self.facts.valued.append(Valued(report, node, [picked, *behind], self.above))
 
 
 RAISED = CallRule(names=frozenset(), goes_to=CALLER, keyword="message")

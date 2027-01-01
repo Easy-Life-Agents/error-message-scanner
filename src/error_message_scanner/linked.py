@@ -23,6 +23,8 @@ MAX_STARS = 100
 MAX_WORK = 400_000
 # What a text takes beside its characters.
 TEXT_SIZE = 200
+# What stands behind the name of a function, where the texts it returns are kept beside those of constants.
+CALLED = "()"
 # What stands before the place of a function that is written inside another one.
 INSIDE = "@"
 # What joins the words of a namespace, in the languages where a file says its own.
@@ -50,6 +52,8 @@ class Written:
     judged: bool = False
     # True where a comment beside it gives a reason.
     accepted: bool = False
+    # True for one that a function gives back with values in it that may come from its caller.
+    needs_caller: bool = False
 
     @property
     def size(self) -> int:
@@ -448,17 +452,27 @@ class Known:
         return bool(self._either)
 
     def texts(self, path: str, owner: str, name: str) -> tuple[tuple[Written, ...], bool] | None:
-        """The texts a constant or a property can hold, and whether those are all. None when it is not known."""
+        """The texts a constant or a property can hold, and whether those are all. None when it is not known.
+
+        The same for what a function returns, when `name` ends in `CALLED`.
+        """
         self._either = []
+        bare = name.removesuffix(CALLED)
+        sign = name[len(bare) :]
+        table = self._functions if sign else self._constants
         if not owner:
-            home = self._find(self._constants, name, path)
-            return self._at(home[0], "", home[1], path) if home is not None else None
+            return self._alone(self._find(table, bare, path), sign, path)
         for home, parent in self._parents(owner, path):
             if (parent, name) in self._files[home].texts:
                 return self._at(home, parent, name, path)
         module = self._module(owner, path)
-        home = self._handed_on(self._constants, name, module, path) if module else None
-        return self._at(home[0], "", home[1], path) if home is not None else None
+        return self._alone(self._handed_on(table, bare, module, path) if module else None, sign, path)
+
+    def _alone(self, home: tuple[str, str] | None, sign: str, path: str) -> tuple[tuple[Written, ...], bool] | None:
+        """The same for one that stands in no class."""
+        if home is None or ("", home[1] + sign) not in self._files[home[0]].texts:
+            return None
+        return self._at(home[0], "", home[1] + sign, path)
 
     def _at(self, home: str, owner: str, name: str, path: str) -> tuple[tuple[Written, ...], bool]:
         found, whole = self._files[home].texts[owner, name]

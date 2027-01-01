@@ -153,15 +153,27 @@ A message is often not in the call that reports it. The scanner follows the name
 - a parameter: when `fail(message)` raises its `message`, every call such as `fail("Save failed")` is judged where it
   is made, also when one such function hands the text to the next
 - the second argument of an error, as in `new HttpException(500, 'Save failed')`
+- a function that gives a text back: when `why_not()` has `return "the disk is full"`, that text is judged where
+  `why_not()` is reported, also when the function is in another file
 
 The report then says where the text is written, and "How it gets there" lists each file and line on the way to where it
 is reported. It goes on until nothing new is found. `--rounds 1` stops after one more look, for a quick answer.
+
+A value inside a message is followed in the same way. For `"Backup failed: " + why_not()` the report lists what
+`why_not()` can say, each with its line, and the message counts as giving the reason when those texts do:
+
+```text
+What {why_not()} can say:
+  • line 12: the disk is full
+  • line 15: no folder is set for backups
+```
 
 A name from another file is only followed when the code says which file it comes from, by an import, a namespace or a
 package.
 
 It never guesses. A message stays `not-judged` when its text comes from a database, a server or a person, is put
-together step by step, is picked from a list, or when a name could mean two functions or classes.
+together step by step, is picked from a list, or when a name could mean two functions or classes. The same goes for a text that a function
+gives back with something in it that its caller handed over.
 
 ![The first part of the help in a terminal: how to write the command](https://raw.githubusercontent.com/Easy-Life-Agents/error-message-scanner/main/images/help-usage.png)
 ![The help in a terminal, with every option and what it does](https://raw.githubusercontent.com/Easy-Life-Agents/error-message-scanner/main/images/help.png)
@@ -374,6 +386,7 @@ A finding:
 | `goes_to` | Who gets the message: `screen`, `log`, `console` or `caller`. |
 | `written_path`, `written_line` | Where the text is written, when that is not on this line. |
 | `passed_through` | The places from where the text is written to where it is reported, in order, when functions hand it on: `path`, `line`, `function`, `source`. |
+| `filled` | What the values in the message can say, where that is known: the `value`, the `text` it can hold, and the `path` and `line` where that is written. |
 | `other_ends` | How many other places report the same text. |
 | `fingerprint` | A name for the finding that stays the same when lines move. |
 

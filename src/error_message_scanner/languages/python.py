@@ -169,6 +169,11 @@ class PythonPack(LanguagePack):
         at = 0 if name == "str" and not receiver else rules.wrappers.get(name)
         return ([arguments.positional[at]], []) if at is not None and len(arguments.positional) > at else None
 
+    def called(self, node: Node) -> tuple[str, str, int] | None:
+        if node.type != "call":
+            return None
+        return *self._split(node.child_by_field_name("function")), len(self._arguments(node).positional)
+
     def reference(self, node: Node) -> tuple[str, str] | None:
         if node.type == "identifier":
             return "", text_of(node)

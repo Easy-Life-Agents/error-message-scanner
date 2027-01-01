@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
+from dataclasses import replace
 
 from .languages.follow import GIVEN_BY_CALLER, JUDGED_THERE, TWO_PLACES, WRITTEN_BY_CLASS
 from .model import CALLER, GOOD, NOT_JUDGED, PROBLEM, FileFacts, Finding, Function, Handler, MessageEntry, Report
@@ -91,6 +92,7 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
         written_path, written_line = report.written or ("", None)
         placed = {"written_path": written_path or path, "written_line": written_line} if written_line else {}
         placed["leads_to"] = report.leads_to
+        placed["filled"] = [replace(one, path=one.path or path) for one in report.filled]
 
         def judged(*given, add=add, placed=placed, accepted=report.accepted, **more) -> Finding | None:
             return add(*given, **more, **placed) if not accepted else None
@@ -191,6 +193,7 @@ def _add_fingerprints(items: list[Finding] | list[MessageEntry], elsewhere: dict
     """
     seen: Counter[str] = Counter()
     seen_without: Counter[str] = Counter()
+    seen_vague: Counter[str] = Counter()
 
     def name(key: str, seen: Counter[str]) -> str:
         seen[key] += 1
@@ -204,3 +207,7 @@ def _add_fingerprints(items: list[Finding] | list[MessageEntry], elsewhere: dict
             item.old_fingerprint = name(key, seen_without)
         text = elsewhere.get(id(item))
         item.fingerprint = name(f"{key}\0{text}" if text else key, seen)
+        if isinstance(item, Finding) and item.rule in ("vague-message", "weak-message"):
+            # What its values hold can be known later, and then it lacks less than it did.
+            key = "\0".join(("vague-message", item.path, item.function, source))
+            item.vague_fingerprint = name(f"{key}\0{text}" if text else key, seen_vague)

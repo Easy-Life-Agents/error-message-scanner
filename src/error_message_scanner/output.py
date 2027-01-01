@@ -13,7 +13,19 @@ from itertools import groupby
 from .colors import LONGEST, Paint, columns
 from .find import MANY_CALLS, Answer, Found
 from .linked import Step
-from .model import CALLER, CONSOLE, GOOD, LOG, NOT_JUDGED, PROBLEM, SCREEN, SEVERITIES, Finding, MessageEntry
+from .model import (
+    CALLER,
+    CONSOLE,
+    GOOD,
+    LOG,
+    NOT_JUDGED,
+    PROBLEM,
+    SCREEN,
+    SEVERITIES,
+    Filled,
+    Finding,
+    MessageEntry,
+)
 from .scan import PLATFORM_LANGUAGE, UNKNOWN, ScanResult
 from .words import EXAMPLE, LEVELS, RULES, join
 
@@ -42,7 +54,7 @@ FITS = {"exact": ", the same text", "part": " that fits", "place": ""}
 # Lines of code shown for one problem.
 MAX_LINES = 6
 MAX_PATHS = 10
-KEPT_INSIDE = {"old_fingerprint", "leads_to", "hits"}
+KEPT_INSIDE = {"old_fingerprint", "vague_fingerprint", "leads_to", "hits"}
 # The rules whose words repeat a text of the code.
 GIVES_TEXT = {"vague-message", "weak-message"}
 # Those that a good message is an answer to.
@@ -203,11 +215,26 @@ def _finding(finding: Finding, paint: Paint) -> list[str]:
         lines.append(f"    The message is written in {clean(finding.written_path)}, line {finding.written_line}.")
     who = PLACES[finding.goes_to] if finding.goes_to else "nobody, as far as this scanner can see"
     lines += wrapped(f"Who gets it: {who}.", paint.width)
+    lines += _filled(finding.filled, finding.path, paint)
     lines += _way(finding.passed_through, finding.other_ends, paint)
     lines += ["", *_fix(finding, paint)]
     better = finding.suggested_message
     if ("{" in better and better in finding.suggestion) or (finding.rule in GIVES_TEXT and "{" in finding.problem):
         lines.append(paint("quiet", VALUES))
+    return lines
+
+
+def _filled(texts: list[Filled], path: str, paint: Paint) -> list[str]:
+    """What the values in a message can say, with the place where that is written."""
+    lines = []
+    for value, group in groupby(texts, key=lambda text: text.value):
+        here = list(group)
+        lines += ["", f"    What {{{clean(value, 80)}}} can say:"]
+        for text in here[:MAX_PATHS]:
+            where = "" if text.path == path else f"{clean(text.path)}, "
+            lines.append(f"      {paint.signs['way']} {where}line {text.line}: {clean(' '.join(text.text.split()))}")
+        if len(here) > MAX_PATHS:
+            lines.append(f"      ... {_count(len(here) - MAX_PATHS, 'text')} not shown, see --format json")
     return lines
 
 
@@ -354,6 +381,10 @@ def _found(one: Found, paint: Paint) -> list[str]:
         lines.append(f"    The message is written in {written}, line {about.written_line}.")
     if about.goes_to:
         lines += wrapped(f"Who gets it: {PLACES[about.goes_to]}.", paint.width)
+    texts = [
+        text if text.path == about.path else replace(text, path=_joined(one.folder, text.path)) for text in about.filled
+    ]
+    lines += _filled(texts, about.path, paint)
     steps = [replace(step, path=_joined(one.folder, step.path)) for step in about.passed_through]
     lines += _way(steps, about.other_ends, paint)
     if one.called_from or one.called_from_more:
@@ -432,6 +463,7 @@ def _record(one: Finding | MessageEntry) -> dict:
     record["passed_through"] = [
         {"path": s.path, "line": s.line, "function": s.function, "source": s.source} for s in one.passed_through
     ]
+    record["filled"] = [{"value": f.value, "text": f.text, "path": f.path, "line": f.line} for f in one.filled]
     return record
 
 

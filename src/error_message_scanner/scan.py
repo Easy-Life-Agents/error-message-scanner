@@ -23,7 +23,7 @@ from .findings import find
 from .kept import Kept
 from .languages import BY_EXTENSION, PACKS
 from .linked import Known, Links, PassedOn, Step, TooMuchWork, Written
-from .model import NOT_JUDGED, Call, Finding, MessageEntry, PlainText
+from .model import NOT_JUDGED, Call, Filled, Finding, MessageEntry, PlainText
 from .rules import load_rules
 from .search import LEAST_WORDS_PLAIN, MOST, PLACE, Hit, Search
 from .ways import Ways
@@ -385,6 +385,10 @@ def _keep_what_is_looked_for(result: FileResult, search: Search) -> None:
     result.texts = [text for text in result.texts if text.hits]
     for one in result.messages:
         one.hits = search.hits(one.text) if one.text else []
+        for filled in one.filled:
+            # Somebody may only have seen what was put into it.
+            had = {hit.looked_for for hit in one.hits}
+            one.hits += [hit for hit in search.hits(filled.text) if hit.looked_for not in had]
         # What is judged of a text can be less than all of it, and a text in the same call was reported with it.
         known, last = {hit.looked_for for hit in one.hits}, one.line + one.source.count("\n")
         for text in result.texts:
@@ -457,7 +461,7 @@ def _here(do: Callable[[Job], FileResult], job: Job) -> FileResult:
 # What a kept result is made of.
 KINDS = {
     kind.__name__: kind
-    for kind in (FileResult, Finding, Place, MessageEntry, PlainText, Links, Written, PassedOn, Step)
+    for kind in (FileResult, Finding, Place, MessageEntry, Filled, PlainText, Links, Written, PassedOn, Step)
 }
 
 

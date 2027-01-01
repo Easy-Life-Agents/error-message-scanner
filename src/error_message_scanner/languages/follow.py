@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 
 from tree_sitter import Node
 
-from ..linked import MAX_LINKED_IN_FILE, Known, PassedOn, Step, Written
-from ..model import MAX_NAME, FileFacts, Function, Handler, Message, Report
+from ..linked import CALLED, INSIDE, MAX_LINKED_IN_FILE, Known, PassedOn, Step, Written
+from ..model import MAX_NAME, FileFacts, Filled, Function, Handler, Message, Report
 from ..rules import CallRule, Rules
 
 if TYPE_CHECKING:
@@ -56,6 +56,10 @@ CATCHES = {"except_clause", "except_group_clause", "catch_clause"}
 # The first thing done in one of these is always done.
 BEGUN = TRIES | {"do_statement"}
 SWITCHES = {"switch_body", "switch_block"}
+# What stands before a name that belongs to the class the code is in.
+OWN = {"self", "cls", "this", "$this", "static"}
+# What stands before a call whose answer comes later.
+WAITED = {"await", "await_expression"}
 LOOPS = {
     "for_statement", "while_statement", "do_statement", "for_in_statement", "enhanced_for_statement",
     "foreach_statement",
@@ -100,6 +104,21 @@ class Names:
     changing: set[tuple[str, int]] = field(default_factory=set)
     given: list[tuple[str, int, Node, Above | None]] = field(default_factory=list)
 
+    # What each function gives back, by its node: the value, the statement and what is around that.
+    returned: dict[int, list[tuple[Node, Node, Above]]] = field(default_factory=lambda: defaultdict(list))
+
+    def function_home(self, name: str, above: Above | None) -> str | None:
+        """Where the function called `name` here is written: empty for one of a file, None for a mere variable."""
+        for node in above.nodes() if above is not None else ():
+            if (node.id, name) in self.declared:
+                return None if self.declared[node.id, name] else self.local.get((node.id, name))
+        return ""
+
+    def is_local(self, name: str, above: Above | None, root: int) -> bool:
+        """True when a name is a variable or a parameter of a function or a block here."""
+        around = above.nodes() if above is not None else ()
+        return any((node.id, name) in self.declared and node.id != root for node in around)
+
     def declare(self, home: Node, name: str, parameter: bool = False) -> None:
         if 0 < len(name) <= MAX_NAME and (home.id, name) not in self.outside:
             self.declared.setdefault((home.id, name), parameter)
@@ -141,6 +160,17 @@ class Held:
     dropped: bool
     # True for an error whose class this program knows nothing about.
     raised: bool
+
+
+@dataclass
+class Valued:
+    """A report whose text is in the call, with values put into it."""
+
+    report: Report
+    node: Node
+    # The text, and what is given beside it.
+    given: list[Node]
+    above: Above | None
 
 
 @dataclass
@@ -194,6 +224,13 @@ class Follower:
         self.copied: dict[tuple[int, str], list[Set]] = defaultdict(list)
         self.known = rules.known
         self.endings: dict[int, str] = {}
+        # The functions of this file by class, name and number of parameters.
+        self.written: dict[tuple[str, str, int | None], list[int]] = defaultdict(list)
+        for place, (function, owner) in self.names.functions.items():
+            if owner is not None:
+                self.written[owner, function.name, function.arity].append(place)
+        # What each of them gives back, once that was asked. None while it is being looked for.
+        self.given_back: dict[int, Found | None] = {}
 
     def look(self, count: int = 1) -> None:
         self.looks += count
@@ -209,6 +246,7 @@ class Follower:
                 # What this file defines itself is known before the others are read.
                 self.known = Known(self.pack.finds_by)
                 self.known.add(self.rules.path, self.links)
+                self._export_returned()
             for place, held in enumerate(self.facts.held):
                 texts[place] = self._search(held)
         except _LookedEnough:
@@ -218,6 +256,11 @@ class Follower:
         for place, held in enumerate(self.facts.held):
             if texts[place] is not None:
                 self._settle(held, texts[place], places)
+        try:
+            for valued in self.facts.valued:
+                self._fill(valued)
+        except _LookedEnough:  # error-scan: ok the texts not reached are only not shown
+            return
 
     def _place_sets(self) -> None:
         """Puts each value with the variable, the constant or the property that it is given to."""
@@ -283,9 +326,11 @@ class Follower:
             if choices[1]:
                 found.texts = [replace(t, values=(*t.values, *choices[1])) for t in found.texts]
             return found
+        if node.type in WAITED and node.named_child_count:
+            return self.texts(node.named_children[0], above, use, depth + 1)
         reference = self.pack.reference(node)
         if reference is None:
-            return unknown()
+            return self._call(node, above, depth)
         owner, name = reference
         if not owner:
             home = self.home(name, above)
@@ -302,12 +347,51 @@ class Follower:
         if owner and of == owner and (home := self.home(owner, above)) is not None and home[0] != self.facts.root.id:
             # A variable or a parameter, whatever else has that name.
             return unknown()
-        found = self._member(of, name) if of is not None else None
+        return self._elsewhere(of, name) if of is not None else unknown()
+
+    def _elsewhere(self, owner: str, name: str) -> Found:
+        """What a name can hold that is not a variable here. It is asked for again once the other files are known."""
+        found = self._member(owner, name)
         if found is None:
-            if of is not None and len(name) <= MAX_NAME and self.links.has_room(of, name):
-                self.links.asked.add((of, name))
-            return Found(whole=False, unsure=of is not None and self.known is not None and self.known.unsure)
+            if len(name) <= MAX_NAME and self.links.has_room(owner, name):
+                self.links.asked.add((owner, name))
+            return Found(whole=False, unsure=self.known is not None and self.known.unsure)
         return found
+
+    def _call(self, node: Node, above: Above | None, depth: int) -> Found:
+        """The texts that the function called gives back."""
+        called = self.pack.called(node)
+        if called is None or not 0 < len(called[1]) <= MAX_NAME:
+            return unknown()
+        receiver, name, count = called
+        meant = self.pack.meant(self.facts, above, receiver, name, count)
+        if meant is None:
+            return unknown()
+        owner, arity = meant
+        here = self.written.get((owner, name, arity), ())
+        if len(here) == 1:
+            return self._given_back(here[0], depth)
+        return self._elsewhere(owner, name + CALLED) if not here and not owner.startswith(INSIDE) else unknown()
+
+    def _given_back(self, function: int, depth: int = 0) -> Found:
+        """The texts a function of this file gives back. What depends on what it was given is not known."""
+        if function not in self.given_back:
+            self.given_back[function] = None
+            found = Found()
+            for value, statement, above in self.names.returned.get(function, ())[: MAX_TEXTS + 1]:
+                found.add(self.texts(value, above, statement, depth + 1))
+            # One word is more often a name or a kind of thing than what somebody reads.
+            texts = [text for text in found.texts if " " in text.literal.strip()]
+            whole = found.whole and not found.parameters and len(texts) == len(found.texts)
+            if any(name not in OWN for name in self.names.functions[function][0].parameters):
+                texts = [
+                    replace(text, needs_caller=bool(text.values or self.pack.placeholders(text.literal)))
+                    if not text.needs_caller else text
+                    for text in texts
+                ]
+            self.given_back[function] = Found(texts, whole)
+        found = self.given_back[function]
+        return Found(list(found.texts), found.whole) if found is not None else unknown()
 
     def _member(self, owner: str, name: str) -> Found | None:
         found = self.known.texts(self.rules.path, owner, name) if self.known is not None else None
@@ -545,6 +629,29 @@ class Follower:
             )
         self.links.asked.clear()
 
+    def _export_returned(self) -> None:
+        """Keeps what each function gives back for the other files, when it is a text."""
+        asked = set(self.links.asked)
+        for (owner, name, _), places in self.written.items():
+            if len(places) != 1 or owner.startswith(INSIDE) or places[0] not in self.names.returned:
+                continue
+            key = owner, name + CALLED
+            if key in self.links.texts:
+                # Two of one name that differ in what they are given.
+                self.links.texts[key] = (), False
+                continue
+            found = self._given_back(places[0])
+            kept = tuple(
+                replace(t, values=t.values[:MAX_VALUES], accepted=t.line in self.facts.accepted) for t in found.texts
+            )
+            size = sum(text.size for text in kept)
+            if not kept or self.links.size + size > MAX_LINKED_IN_FILE or not self.links.has_room(*key):
+                continue
+            self.links.size += size
+            self.links.texts[key] = kept, found.whole
+        self.links.asked.clear()
+        self.links.asked |= asked
+
     def _last_sets(self, sets: list[Set]) -> list[Set]:
         """The values a constant of the file can have once the whole file has run."""
         root = {self.facts.root.id: self.facts.root}
@@ -574,6 +681,9 @@ class Follower:
         best = unknown()
         for place, node in enumerate(held.offered[:MAX_CANDIDATES]):
             found = self.texts(node, held.above, held.node)
+            # What the caller put into it, maybe the whole cause, cannot be seen in the text that comes back.
+            known = [text for text in found.texts if not text.needs_caller]
+            found.texts, found.whole = known, found.whole and len(known) == len(found.texts)
             if node.type not in self.pack.string_types and not MESSAGE_NAME.search(text_of(node)[:MAX_NAME]) or place:
                 # What an error is given can be a code or a name as well, and one word may be either.
                 texts = [text for text in found.texts if " " in text.literal.strip()]
@@ -589,6 +699,30 @@ class Follower:
                 best = found
             best.unsure = best.unsure or found.unsure
         return None if of_error else best
+
+    def _fill(self, valued: Valued) -> None:
+        """Notes the texts that the values in a message can hold."""
+        report = valued.report
+        values, names = set(report.message.values[:MAX_TEXTS]), set()
+        if report.handler is not None:
+            names = set().union(*(h.error_names for h in report.handler.chain()))
+        waiting = valued.given[:MAX_CANDIDATES][::-1]
+        while waiting and values and len(report.filled) < MAX_TEXTS:
+            node = waiting.pop()
+            self.look()
+            if node.end_byte - node.start_byte <= MAX_TEXT and node.type not in self.pack.string_types:
+                value = text_of(node)
+                if value in values and not self.pack.mentions(value, names):
+                    values.discard(value)
+                    self._note_filled(report, value, self.texts(node, valued.above, valued.node))
+                    continue
+            waiting += reversed(self._parts(node))
+
+    def _note_filled(self, report: Report, value: str, found: Found) -> None:
+        for text in found.texts[: MAX_TEXTS - len(report.filled)]:
+            # One word says what kind of thing it is, and no more.
+            if " " in text.literal.strip() and self.facts.has_room(len(text.text) + len(value)):
+                report.filled.append(Filled(value[:MAX_NAME], text.text, text.literal, text.path, text.line))
 
     @staticmethod
     def _is_message(name: str, held: Held) -> bool:
