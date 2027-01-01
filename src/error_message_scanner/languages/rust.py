@@ -1,17 +1,16 @@
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
 from dataclasses import replace
 from pathlib import PurePosixPath
 
 import tree_sitter_rust
-from tree_sitter import Node, Parser, Point, Range, Tree
+from tree_sitter import Node, Parser, Tree
 
 from ..model import CALLER, CONSOLE, MAX_NAME, SCREEN, FileFacts, Function, Handler, Message, Suppression
 from ..rules import CallRule, Rules
 from ..words import ERROR_LEFT_OUT, ERROR_REPLACED, ERROR_THROWN_AWAY
-from .base import MAX_DEPTH, RAISED, Above, Arguments, State, line_of, mentions, receiver_of, text_of
+from .base import MAX_DEPTH, RAISED, Above, Arguments, State, line_of, mentions, parse_without, receiver_of, text_of
 from .curly import CurlyPack
 from .follow import class_name
 from .objective_c import ABOUT_ERROR
@@ -184,22 +183,7 @@ class RustPack(CurlyPack):
     def parse(self, parser: Parser, source: bytes) -> Tree:
         """Reads `bail!("...")` as the call it looks like, by passing over the sign. The code itself stays as it is."""
         self._source = source
-        cuts = self._cuts(source)
-        if cuts:
-            lines = [0, *(found.end() for found in re.finditer(rb"\n", source))]
-
-            def point(at: int) -> Point:
-                row = bisect_right(lines, at) - 1
-                return Point(row, at - lines[row])
-
-            ranges, last = [], 0
-            for start, end in cuts:
-                if start > last:
-                    ranges.append(Range(point(last), point(start), last, start))
-                last = max(last, end)
-            ranges.append(Range(point(last), point(len(source)), last, len(source)))
-            parser.included_ranges = ranges
-        return parser.parse(source)
+        return parse_without(parser, source, self._cuts(source))
 
     @staticmethod
     def _cuts(source: bytes) -> list[tuple[int, int]]:

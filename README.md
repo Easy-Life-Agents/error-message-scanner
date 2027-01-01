@@ -17,6 +17,7 @@ open for discussion.
 - [Install](#install): pip, Composer or a zip
 - [Use](#use): the report, the rules and the options
 - [Find where a message comes from](#find-where-a-message-comes-from)
+- [Scan a Drupal site](#scan-a-drupal-site)
 - [In a build](#in-a-build)
 - [Scanning code you do not trust](#scanning-code-you-do-not-trust)
 - [List every error message](#list-every-error-message)
@@ -45,6 +46,7 @@ open for discussion.
 | Svelte | Scripts, functions in the markup, error boxes, `{:catch}` blocks |
 | Vue | Scripts, code in the template, error boxes and components such as `<el-alert type="error">`, `$t('…')`, `$message.error`, `error.value = '…'` in a `catch`, `errorCaptured` |
 | Shell | `echo` and `printf` to the error output, `die` and similar, `exit` with no message, `2>/dev/null` |
+| YAML | The error texts in Drupal's `config/schema/*.schema.yml`. Other YAML files are not read |
 
 A folder needs no framework. Drupal's own calls are added when the code belongs to a Drupal module, theme or
 site.
@@ -124,7 +126,8 @@ enough is named as read only in part: what it does find there is still worth rea
 that is a tenth to a half of the files. Where an `#if` cuts a statement in two, only its first part is read. A `catch` with
 such a macro in it is never called silent.
 
-A few correct lines are not known to the parsers, such as `export type * from './a'` in TypeScript,
+A few correct lines are not known to the parsers, such as `export type * from './a'` in TypeScript, some long
+texts between `<<<EOF` and `EOF;` in PHP,
 `new("text")` in Go and `listOf<Int>("a")` in some places in Kotlin. A file with one is still read and is named as read only in part. `--allow-partial` accepts it.
 
 ### Next
@@ -342,6 +345,38 @@ wrong with the message and how to fix it, as in the report of a scan.
   nothing is made up. Without a comment that part is not shown. Only a search shows it, and a comment can be out of date.
 
 The exit code is 0 when everything was read, also when nothing was found, and 2 when it was not.
+
+## Scan a Drupal site
+
+Start with the code you write yourself:
+
+    vendor/bin/error-message-scanner web/modules/custom
+
+A scan of the whole site leaves out Drupal itself and the code of others: `core`, `contrib` and `vendor`. To look in
+there, name the folder:
+
+| What you want to check | Command |
+|---|---|
+| One module of others | `error-message-scanner web/modules/contrib/token` |
+| All modules of others | `error-message-scanner web/modules/contrib` |
+| Drupal itself | `error-message-scanner web/core --exclude '*/tests'` |
+| The libraries | `error-message-scanner vendor --exclude '*/tests'` |
+| One library | `error-message-scanner vendor/guzzlehttp` |
+
+Core and `vendor` are thousands of files, and a first scan of one takes about a minute. Add
+`--cache ~/.cache/error-message-scanner` to make the next one faster.
+
+You often only want to know where one message comes from. Give the line from the log and every folder it can come from:
+
+    vendor/bin/error-message-scanner web vendor web/core web/modules/contrib --find "This is not a valid language code."
+
+Searching all of them takes about two minutes on a whole site. Leave out the folders it cannot come from.
+
+It also finds the texts in `config/schema/*.schema.yml`, which Drupal shows when a setting is not valid.
+
+Some libraries hold files that are not finished code, such as templates with gaps in them. They are named at the end as
+read only in part, and the scan ends with exit code 2. `--allow-partial` accepts them. A file that is too large to read,
+such as the `phpstan.phar` in `vendor`, also ends the scan with 2. `--exclude '*.phar'` leaves it out.
 
 ## In a build
 

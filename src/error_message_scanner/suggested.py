@@ -105,7 +105,7 @@ ITS_TEXT = {
     "PHP": "->getMessage()", "Twig": "", "Java": ".getMessage()", "Kotlin": ".message", "C#": ".Message",
     "C++": ".what()", "C": "",
     "Objective-C": ".description", "Go": "",
-    "Python": "", "Shell": "", "Ruby": ".message", "Rust": "",
+    "Python": "", "Shell": "", "Ruby": ".message", "Rust": "", "YAML": "",
 }
 
 # Words that give a reason and do not say what it is about.

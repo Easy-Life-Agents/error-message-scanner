@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
-from tree_sitter import Language, Node, Parser, Tree
+from tree_sitter import Language, Node, Parser, Point, Range, Tree
 
 from ..comments import what_it_says
 from ..linked import INSIDE, MAX_STARS, Key
@@ -176,6 +177,25 @@ CLASS = re.compile(r"[\w$.\\]+")
 EMPTY = {"''", '""', "``", "null", "None", "NULL", "undefined", "false", "False", "FALSE", "nil"}
 MAX_EMPTY = 12
 TEXT_KEYWORD = re.compile(r"(?i)^(msg|message|text|reason|detail|details|description|error)$")
+
+
+def parse_without(parser: Parser, source: bytes, cuts: list[tuple[int, int]]) -> Tree:
+    """Parses the code as if these places in it, which are in order, were not there. Its texts stay as written."""
+    if cuts:
+        lines = [0, *(found.end() for found in re.finditer(rb"\n", source))]
+
+        def point(at: int) -> Point:
+            row = bisect_right(lines, at) - 1
+            return Point(row, at - lines[row])
+
+        ranges, last = [], 0
+        for start, end in cuts:
+            if start > last:
+                ranges.append(Range(point(last), point(start), last, start))
+            last = max(last, end)
+        ranges.append(Range(point(last), point(len(source)), last, len(source)))
+        parser.included_ranges = ranges
+    return parser.parse(source)
 
 
 def _above(node: Node, comments: list[Node], ends: dict[int, int]) -> tuple[str, int]:

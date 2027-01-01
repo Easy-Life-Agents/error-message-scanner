@@ -125,6 +125,7 @@ def test_a_comment_as_the_report_writes_it_is_accepted():
         "Rust": ("a.rs", "fn f() { if let Err(_) = g() { COMMENT\n} }\n"),
         "Go": ("a.go", "package a\nfunc f() { if err != nil { COMMENT\n} }\n"),
         "Twig": ("a.twig", "{% include 'a.twig' ignore missing %} COMMENT\n"),
+        "YAML": ("config/schema/a.schema.yml", "a:\n  constraints:\n    b:\n      message: 'It failed.' COMMENT\n"),
     }
     assert set(code) == set(SIGNS) and set(SIGNS) <= {pack.name for pack in PACKS}
     for language, (name, text) in code.items():

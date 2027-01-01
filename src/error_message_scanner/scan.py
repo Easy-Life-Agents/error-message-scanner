@@ -22,6 +22,7 @@ from .files import first_bytes, itself, read_file, shown_name, walk
 from .findings import find
 from .kept import Kept
 from .languages import BY_EXTENSION, PACKS
+from .languages.yaml import is_schema
 from .linked import Known, Links, PassedOn, Step, TooMuchWork, Written
 from .model import NOT_JUDGED, Call, Filled, Finding, MessageEntry, PlainText, Told
 from .rules import load_rules
@@ -241,8 +242,12 @@ def language_of(file: Path, links: bool = True) -> str | None:
             return None
     if suffix == ".m" and IN_MATLAB.match(first_bytes(file, links)):
         return "MATLAB"
+    if is_schema(file):
+        return "YAML"
     if suffix in BY_EXTENSION:
-        return BY_EXTENSION[suffix].name
+        language = BY_EXTENSION[suffix].name
+        # Drupal has scripts called `.sh` that are PHP.
+        return _named_first(file, links) or language if suffix == ".sh" else language
     if suffix in UNCHECKED:
         return UNCHECKED[suffix]
     if file.name in BY_FILE_NAME:
@@ -252,9 +257,20 @@ def language_of(file: Path, links: bool = True) -> str | None:
         return "PHP"
     if not first.startswith("#!"):
         return None
+    return _interpreter(first)
+
+
+def _interpreter(first: str) -> str:
+    """The language of the program that the first line of a script names."""
     words = [w.rsplit("/", 1)[-1] for w in first[2:].split() if not w.startswith("-") and "=" not in w]
     program = next((w for w in words if w != "env"), "")
     return INTERPRETERS.get(program.rstrip("0123456789."), UNKNOWN)
+
+
+def _named_first(file: Path, links: bool) -> str | None:
+    """PHP, when a script says on its first line that this runs it."""
+    first = first_bytes(file, links).split(b"\n")[0].decode("utf-8", "replace")
+    return "PHP" if first.startswith("#!") and _interpreter(first) == "PHP" else None
 
 
 def _header_language(file: Path, beside: dict[Path, set[str]], links: bool) -> str:
@@ -366,7 +382,8 @@ def _scan_once(
     path: str, source: bytes, frameworks: tuple[str, ...], language: str | None,
     known: dict[str, Known] | None = None, search: Search | None = None,
 ) -> FileResult:
-    pack = BY_NAME[language] if language else BY_EXTENSION[Path(path).suffix.lower()]
+    language = language or ("YAML" if is_schema(Path(path)) else BY_EXTENSION[Path(path).suffix.lower()].name)
+    pack = BY_NAME[language]
     # Framework packs so far belong to PHP.
     extra = frameworks if pack.rule_pack == "php" else ()
     rules = replace(

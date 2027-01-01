@@ -120,6 +120,7 @@ WORDS_OF = {
         "declare readonly public private protected abstract implements keyof infer is satisfies",
     ),
     "Shell": ("if then elif else fi for while until do done case esac in select return break continue", ""),
+    "YAML": ("", "true false null"),
 }
 WORDS = {
     name: dict.fromkeys(control.split(), "control") | dict.fromkeys(other.split(), "keyword")
@@ -163,6 +164,10 @@ CODE = {
     "Shell": _tokens(
         r"(?P<comment>(?:(?<=\s)|(?<![\s\S]))\#[^\n]*)", TEXT, r"(?P<variable>\$(?:\{[^}\n]*\}?|\w+|[?!@*\#$-]))",
         r"(?P<function>(?:(?<=[|&;(]\s)|(?<=\n)|(?<![\s\S]))[^\W\d][\w.-]*(?![\w.=-]))", r"(?P<word>[\w./-]+)",
+    ),
+    "YAML": _tokens(
+        r"(?P<comment>(?:(?<=\s)|(?<![\s\S]))\#[^\n]*)", r"(?P<variable>(?:(?<=[\s{,])|(?<![\s\S]))[\w.-]+(?=:\s))",
+        r"""(?P<text>"(?:[^"\\]|\\.)*+"?|'(?:[^']|'')*+'?)""", NUMBER, r"(?P<word>[^\s'\"#{},]+)",
     ),
     "Java": CURLY,
     "Kotlin": CURLY,

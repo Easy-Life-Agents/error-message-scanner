@@ -21,11 +21,12 @@ from .svelte import SveltePack
 from .twig import TwigPack
 from .typescript import TypeScriptPack
 from .vue import VuePack
+from .yaml import YamlPack
 
 PACKS: tuple[LanguagePack, ...] = (
     PythonPack(), PhpPack(), JavaScriptPack(), TypeScriptPack(), JavaPack(), CSharpPack(), CppPack(), CPack(),
     ObjectiveCPack(), GoPack(), KotlinPack(), RubyPack(), RustPack(), TwigPack(), HtmlPack(), SveltePack(), VuePack(),
-    ShellPack(),
+    ShellPack(), YamlPack(),
 )
 
 BY_EXTENSION = {extension: pack for pack in PACKS for extension in pack.extensions}

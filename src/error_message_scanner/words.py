@@ -36,7 +36,7 @@ EXAMPLE = "Could not save invoice 412: the database is locked. Try again in a mi
 SIGNS = {"Python": "# {}", "Shell": "# {}", "PHP": "// {}", "JavaScript": "// {}", "TypeScript": "// {}",
          "Java": "// {}", "C#": "// {}", "C++": "// {}", "C": "/* {} */",
          "Objective-C": "// {}", "Go": "// {}", "Kotlin": "// {}", "Ruby": "# {}", "Rust": "// {}",
-         "Twig": "{{# {} #}}"}
+         "Twig": "{{# {} #}}", "YAML": "# {}"}
 # What a catch looks like that gives the error a name.
 NAMED = {"PHP": ("$e", "catch (\\Exception $e)"), "Java": ("e", "catch (Exception e)"),
          "Kotlin": ("e", "catch (e: Exception)"), "Ruby": ("error", "rescue => error"),

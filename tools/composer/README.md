@@ -33,6 +33,7 @@ It only reads the code. It never runs it, changes it or sends it anywhere.
 | Rust | `Err`, `anyhow`, `thiserror`, `tracing`, `panic!`, `map_err`, `let _ =`, `.ok()` |
 | Go | `errors.New`, `fmt.Errorf`, `log`, `slog`, zap, `http.Error`, `panic`, an error left unread with `_` |
 | Shell | `die` and similar, `exit` with no message, `2>/dev/null` |
+| YAML | Error texts in Drupal's `config/schema/*.schema.yml` |
 
 The list stays open. Swift and PowerShell come next. [The full list](https://github.com/Easy-Life-Agents/error-message-scanner#languages) says what follows, and how to
 ask for a language or add one. Code in a language that is not read yet is counted and named, never passed over.
