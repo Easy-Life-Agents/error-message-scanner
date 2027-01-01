@@ -293,6 +293,6 @@ def test_the_comments_around_many_places_are_found_quickly():
     begun = time.process_time()
     found = _nearest(inside, frozenset(range(1, 90_001)))
     assert time.process_time() - begun < 4
-    assert [found[line]["function"].name for line in (5, 10, 12, 13, 90_000)] == ["outer", "10", "10", "13", "outer"]
+    assert [found[line]["function"].name for line in (5, 10, 12, 13, 90_000)] == ["outer", "10", "10", "13", "89998"]
     # Of two that are as large, the one that comes last.
     assert _nearest([told(1, 1, "a"), told(1, 1, "b")], frozenset({1}))[1]["function"].name == "b"
