@@ -214,7 +214,8 @@ class CurlyPack(LanguagePack):
     def called(self, node: Node) -> tuple[str, str, int] | None:
         if node.type != self.call_type:
             return None
-        return *self.split(node), len(self.given(node).positional)
+        given = self.given(node)
+        return *self.split(node), len(given.positional) + len(given.named)
 
     def choices(self, node: Node, rules: Rules) -> tuple[list[Node], list[str]] | None:
         if node.type in self.wrapping_types and node.named_children:

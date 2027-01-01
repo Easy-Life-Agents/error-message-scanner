@@ -699,9 +699,10 @@ class KotlinPack(CurlyPack):
             return
         # It prints the error and nothing about what the program was doing.
         rule = state.rules.find_call("", "printStackTrace", Arguments([], {}, ""))
-        shown = self._parts(node)[0].child(0)
         if rule is not None:
-            state.report(node, "printStackTrace", rule, Arguments([shown], {}, receiver), False)
+            # In `with(e) { printStackTrace(System.err) }` nothing stands before it.
+            shown = [self._parts(node)[0].child(0)] if receiver else []
+            state.report(node, "printStackTrace", rule, Arguments(shown, {}, receiver), False)
 
     def _visit_answer(self, node: Node, call: str, arguments: Arguments, state: State) -> None:
         """`call.respond(HttpStatusCode.NotFound, "...")`"""

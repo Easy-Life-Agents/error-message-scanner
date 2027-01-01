@@ -165,3 +165,14 @@ def test_a_file_made_to_keep_it_busy(code):
     begun = time.process_time()
     scan_source("a.cs", code.encode())
     assert time.process_time() - begun < 5
+
+
+@pytest.mark.parametrize("parent", ["IOException", "System.IO.IOException", "InvalidOperationException"])
+def test_an_error_class_whose_parent_begins_with_an_i(parent):
+    code = f'class NotStored : {parent} {{ public NotStored(int id) : base("Save failed") {{ }} }}'
+    assert [m.text for m in scan_source("a.cs", code.encode()).messages] == ["Save failed"]
+
+
+def test_named_arguments_count_when_a_method_is_looked_up():
+    more = '  static string For(int id) { return "It failed"; }\n  static string For() { return "Other"; }'
+    assert texts("throw new IOException(For(id: 5));", more) == ["It failed"]

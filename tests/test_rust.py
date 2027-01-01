@@ -354,3 +354,25 @@ def test_code_that_is_made_to_be_slow(code):
     start = time.process_time()
     assert not read(code).problem
     assert time.process_time() - start < 8
+
+
+FAILS = 'fn a() { panic!("error"); }'
+
+
+@pytest.mark.parametrize("before", [
+    "#[cfg_attr(test, inline)]", '#[cfg(feature = "test-util")]', '#[cfg(any(test, feature = "x"))]',
+    "#[cfg(not(test))]", '#[doc = "a test"]', "struct S { a: u8, #[cfg(test)] b: u8 }",
+    "enum E { A, #[cfg(test)] B }", "fn b(x: u8) { match x { #[cfg(test)] 1 => {} _ => {} } }",
+    "mod b { #![cfg(test)] fn c() {} }",
+])
+def test_code_beside_a_test_is_no_test(before):
+    assert [f.rule for f in read(f"{before}\n{FAILS}\n").findings] == ["vague-message"]
+
+
+@pytest.mark.parametrize("code", [
+    f"#[test]\n{FAILS}", f"#[test]\n// Why.\n#[should_panic]\n{FAILS}", f"#[tokio::test(flavor = \"x\")]\n{FAILS}",
+    f"#[cfg(all(unix, test))]\n{FAILS}", f"mod b {{ #![cfg(test)]\n{FAILS}\n{FAILS} }}",
+    'fn b(x: u8) { match x { #[cfg(test)] 1 => panic!("error"), _ => {} } }',
+])
+def test_what_only_a_test_runs_is_passed_over(code):
+    assert not read(code + "\n").findings

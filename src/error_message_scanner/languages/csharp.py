@@ -158,7 +158,8 @@ class CSharpPack(CurlyPack):
         listed = next((c for c in node.named_children if c.type == "base_list"), None)
         first = listed.named_children[0] if listed is not None and listed.named_children else None
         name = text_of(first).split("<", 1)[0]
-        return "" if INTERFACE.match(name.rpartition(".")[2]) else name
+        last = name.rpartition(".")[2]
+        return "" if INTERFACE.match(last) and not ERROR_CLASS.search(last) else name
 
     def note(self, node: Node, state: State) -> None:
         kind, above = node.type, state.above

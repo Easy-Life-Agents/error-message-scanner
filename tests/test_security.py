@@ -786,3 +786,12 @@ def test_a_folder_swapped_for_a_link_is_not_followed(tmp_path):
     assert "replaced by a link while the scan ran" in scan_module._scan_file_apart(given).problem
     # A folder the person names may be a link, or be under one.
     assert scan(tmp_path / "sub").languages["Python"] == 1
+
+
+def test_headers_that_are_slow_to_look_through_keep_to_the_time_limit(tmp_path):
+    for number in range(8):
+        (tmp_path / f"h{number}.h").write_bytes(b"class " + b"a" * 1_900_000)
+    begun = time.monotonic()
+    found = scan(tmp_path, seconds=1)
+    assert time.monotonic() - begun < 10
+    assert any("time limit" in problem for problem in found.problems)

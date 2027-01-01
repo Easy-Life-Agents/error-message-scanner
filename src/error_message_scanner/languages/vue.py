@@ -352,7 +352,8 @@ class VueComponent(Component):
     def _as_statement(self, start: int, end: int) -> tuple[int, int, str, str]:
         if self.bound.get((start, end)):
             # `save(); hide()`
-            return start, end, "{", "\n}"
+            # A remark at its end would take the bracket with it.
+            return start, end, "{", "\n}" if "//" in self.source[start:end] else "}"
         return super()._as_statement(start, end)
 
     def _code(self, start: int, end: int) -> str:

@@ -257,3 +257,8 @@ def test_a_file_made_to_keep_it_busy(code):
     begun = time.process_time()
     scan_source("a.kt", f"package a\n{code}\n".encode())
     assert time.process_time() - begun < 15
+
+
+def test_an_error_that_prints_itself_without_a_name_before_it():
+    found = scan_source("a.kt", b"fun a(e: Exception) { with(e) { printStackTrace(System.err) } }\n")
+    assert [m.line for m in found.messages] == [1]

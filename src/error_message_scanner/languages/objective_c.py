@@ -92,9 +92,10 @@ class ObjectiveCPack(CPack):
 
     def __init__(self) -> None:
         super().__init__()
-        # Variables for an error, by their function: the calls that are given them, and whether somebody reads them.
+        # Variables for an error, by their function: the calls that are given them, and those that somebody reads. One
+        # read in a block, which can come from around it, is kept by its name alone.
         self._errors: dict[tuple[int, str], list[tuple[Node, Function | None]]] = {}
-        self._read_errors: set[str] = set()
+        self._read_errors: set[tuple[int, str] | str] = set()
         # The same names, and those of errors that a method or a block is given.
         self._for_errors: set[str] = set()
         # Methods of this file that put an error where they are told to.
@@ -107,8 +108,8 @@ class ObjectiveCPack(CPack):
     def read(self, source: bytes, rules: Rules, extension: str = "") -> FileFacts:
         self._errors, self._read_errors, self._asks_where, self._for_errors = {}, set(), set(), set()
         facts = super().read(source, rules, extension)
-        for (_, name), calls in self._errors.items():
-            for node, function in calls if name not in self._read_errors else ():
+        for place, calls in self._errors.items():
+            for node, function in calls if self._read_errors.isdisjoint((place, place[1])) else ():
                 if facts.has_room(node.end_byte - node.start_byte):
                     facts.suppressions.append(Suppression(line_of(node), text_of(node), function, ERROR_NOT_READ))
         self._errors, self._read_errors, self._asks_where, self._for_errors = {}, set(), set(), set()
@@ -438,12 +439,12 @@ class ObjectiveCPack(CPack):
     def _visit_variable(self, node: Node, state: State) -> None:
         """Notes whether somebody looks at an error, or only a call is given the place for it."""
         above, name = state.above, text_of(node)
-        if above is None or not any(name == known for _, known in self._errors):
+        if above is None or name not in self._for_errors:
             return
         around = above.node
+        place = above.scope.id if above.scope is not None else 0, name
         if around.type == "pointer_expression" and text_of(around)[:1] == "&" and above.above is not None:
             call = above.above.node
-            place = above.scope.id if above.scope is not None else 0, name
             if call.type == MESSAGE and place in self._errors:
                 self._errors[place].append((call, state.function))
                 return
@@ -453,7 +454,10 @@ class ObjectiveCPack(CPack):
             return
         if around.type == "assignment_expression" and around.child_by_field_name("left") == node:
             return
-        self._read_errors.add(name)
+        if place in self._errors:
+            self._read_errors.add(place)
+        elif above.scope is not None and above.scope.type == BLOCK:
+            self._read_errors.add(name)
 
     def visit_throw(self, node: Node, state: State) -> None:
         """`@throw e;` raises the same error again. One that is made there is read as the call that makes it."""

@@ -493,6 +493,9 @@ class GoPack(CurlyPack):
         elif kind == self.created_type:
             self._visit_literal(node, state)
             return
+        elif kind == "type_conversion_expression" and node.named_children[0].type == "generic_type":
+            # `load[Order](id)` can be a call as well.
+            state.note_call(node, text_of(node.named_children[0].child_by_field_name("type")).rpartition(".")[2])
         super().visit(node, state)
 
     def split(self, node: Node) -> tuple[str, str]:

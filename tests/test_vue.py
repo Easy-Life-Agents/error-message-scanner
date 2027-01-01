@@ -201,3 +201,12 @@ def test_a_file_made_to_keep_it_busy(code):
     begun = time.process_time()
     scan_source("a.vue", code.encode())
     assert time.process_time() - begun < 15
+
+
+@pytest.mark.parametrize("event", [
+    '@click="save()"', '@click="save() // now"', '@click="save()" @blur="hide() // now"',
+])
+def test_what_an_event_does_moves_no_line_of_the_script(event):
+    link = f"<a {event}>x</a>"
+    found = read(f"<template>\n{link}\n{link}\n\n</template>\n<script>\ntry {{ a() }} catch (e) {{ }}\n</script>\n")
+    assert [(f.rule, f.line) for f in found.findings] == [("silent-catch", 7)]

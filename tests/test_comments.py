@@ -232,3 +232,26 @@ def test_a_function_in_rust(tmp_path, capsys):
     assert [(one["kind"], one["name"], one["text"]) for one in found] == [
         ("class", "Shop", "Sells things."), ("function", "pay", "Sends the money."),
     ]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("b.rb", "def run(order)\n  save_order order\nend\n"),
+    ("b.kt", "fun run() {\n  save_order { it }\n}\n"),
+    ("b.cs", "class A { void Run() {\n  save_order<Order>(x);\n} }\n"),
+    ("b.cpp", "void run() {\n  save_order<Order>(x);\n}\n"),
+    ("b.rs", "fn run() {\n  save_order::<Order>(x);\n}\n"),
+    ("b.go", "package a\nfunc run() {\n  save_order[Order](x)\n}\n"),
+])
+def test_every_way_to_call_a_function_is_found(tmp_path, capsys, name, code):
+    shows = {
+        "rb": 'def save_order(o)\n  raise "Could not save"\nend\n',
+        "kt": 'fun save_order(o: () -> Unit) {\n  throw IllegalStateException("Could not save")\n}\n',
+        "cs": 'class B { void save_order<T>(T o) {\n  throw new Exception("Could not save");\n} }\n',
+        "cpp": 'template <class T> void save_order(T o) {\n  throw std::runtime_error("Could not save");\n}\n',
+        "rs": 'fn save_order<T>(o: T) {\n  panic!("Could not save");\n}\n',
+        "go": 'package a\nfunc save_order[T any](o T) {\n  panic("Could not save")\n}\n',
+    }[name.partition(".")[2]]
+    (tmp_path / f"a{name[1:]}").write_text(shows)
+    (tmp_path / name).write_text(code)
+    main([str(tmp_path), "--find", "Could not save"])
+    assert f"{name}, line " in capsys.readouterr().out

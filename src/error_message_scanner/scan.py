@@ -60,11 +60,23 @@ OBJECTIVE_CPP = "Objective-C++"
 # Files of MATLAB end in `.m` as well, and begin with a remark or a function.
 IN_MATLAB = re.compile(rb"\A(?:\xef\xbb\xbf)?\s*(?:%|function\b|classdef\b|clear\b|clc\b|close all\b)")
 IN_CPP = re.compile(
-    rb"^[ \t]*(?:class\s+\w+[^;()]{0,300}\{|namespace\b[^;{]{0,200}\{|template\s*<|(?:public|private|protected)\s*:"
+    rb"^[ \t]*(?:class\s+\w++[^;()]{0,300}\{|namespace\b[^;{]{0,200}\{|template\s*<|(?:public|private|protected)\s*:"
     rb"|using\s+(?:namespace\b|\w+\s*=|[\w:]+;))"
     rb"|\bstd::|^#[ \t]*include[ \t]*<(?:string|vector|memory|map|iostream|stdexcept|functional)>", re.MULTILINE,
 )
 IN_OBJECTIVE_C = re.compile(rb"^[ \t]*(?:@(?:interface|protocol|class|import)\b|#[ \t]*import\b)", re.MULTILINE)
+# What stands behind a name that is called, where that is not only a bracket. Shell and Ruby need nothing there.
+CALLED_AS = {
+    "shell": rb"(?![\w-])",
+    "ruby": rb"(?!\w)",
+    # Also `load?.(id)` and `load<Order>(id)`.
+    "javascript": rb"\s{0,20}(?:\(|\?\.\s{0,9}[(<]|<)",
+    "csharp": rb"\s{0,20}[(<]",
+    "cpp": rb"\s{0,20}[(<]",
+    "kotlin": rb"\s{0,20}[(<{]",
+    "go": rb"\s{0,20}[(\[]",
+    "rust": rb"\s{0,20}(?:\(|::\s{0,9}<)",
+}
 # Programs named on the first line of a script.
 INTERPRETERS = {
     "sh": "Shell", "bash": "Shell", "zsh": "Zsh", "dash": "Shell", "ksh": "Shell", "node": "JavaScript",
@@ -91,6 +103,7 @@ MAX_LISTED = 100_000_000
 MAX_NAMED = 50_000_000
 # What it may use to name the files that `exclude` left out.
 MAX_EXCLUDED = 5_000_000
+LATE = "not reached before the time limit of the whole scan"
 TOO_MUCH = "the report was already too large to add more"
 TOO_MUCH_IN_FILE = "what was found in it is too large for a report"
 
@@ -580,12 +593,7 @@ def _calls_in(job: Job, names: frozenset[str], apart: bool) -> FileResult:
         pack = BY_NAME[language]
         if not apart:
             any_of = b"|".join(re.escape(name.encode()) for name in sorted(names))
-            # A shell calls a function by its name alone.
-            end = {
-                "shell": rb"(?![\w-])",
-                # Also `load?.(id)` and `load<Order>(id)`.
-                "javascript": rb"\s{0,20}(?:\(|\?\.\s{0,9}[(<]|<)",
-            }.get(pack.rule_pack, rb"\s{0,20}\(")
+            end = CALLED_AS.get(pack.rule_pack, rb"\s{0,20}\(")
             if pack.name == OBJECTIVE_C:
                 return FileResult(shown, language, named=_named_in_objective_c(source, names))
             found = re.findall(rb"(?<!\w)(" + any_of + rb")" + end, source)
@@ -680,7 +688,7 @@ def _lost(job: Job, why: str) -> FileResult:
     if why == TOO_SLOW:
         return FileResult(shown, problem=f"{shown}: stopped after {MAX_SECONDS} seconds")
     if why == NOT_REACHED:
-        return FileResult(shown, problem=f"{shown}: not reached before the time limit of the whole scan")
+        return FileResult(shown, problem=f"{shown}: {LATE}")
     return FileResult(shown, problem=f"{shown}: could not be checked (its parser crashed or ran out of memory)")
 
 
@@ -799,6 +807,9 @@ def scan(
         # From the last one to the first, so that each place is still the one it was.
         for place, file, shown, drupal in reversed(headers):
             try:
+                if until is not None and time.monotonic() >= until:
+                    result.name(result.problems, f"{shown}: {LATE}")
+                    continue
                 language = _header_language(file, beside, file == top)
             except OSError as error:
                 result.name(result.problems, f"{shown}: could not be read ({error.strerror})")

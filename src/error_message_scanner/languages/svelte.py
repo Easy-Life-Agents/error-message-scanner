@@ -214,9 +214,9 @@ class Component(Template):
         code, line = [], 1
         scripts = [(self.original(start), self.original(end), "", ";") for start, end in self.scripts]
         for start, end, before, after in sorted(scripts + [self._as_statement(*place) for place in self.functions]):
-            first = self.line(start)
-            code.append("\n" * (first - line) + before + self._code(start, end) + after)
-            line = first + self.source.count("\n", start, end)
+            part = "\n" * (self.line(start) - line) + before + self._code(start, end) + after
+            code.append(part)
+            line += part.count("\n")
         if code:
             self._take_script(pack.read("".join(code).encode("utf-8", "replace"), rules))
 

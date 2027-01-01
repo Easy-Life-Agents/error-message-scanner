@@ -692,19 +692,20 @@ class Follower:
 
     def _export_returned(self) -> None:
         """Keeps what each function gives back for the other files, when it is a text."""
-        asked, done = set(self.links.asked), {}
+        asked, by_name = set(self.links.asked), {}
         for (owner, name, _), places in self.written.items():
-            if len(places) != 1 or owner.startswith(INSIDE) or places[0] not in self.names.returned:
+            if not owner.startswith(INSIDE):
+                # One that can be called in more than one way stands here more than once.
+                by_name.setdefault((owner, name + CALLED), {}).update(dict.fromkeys(places))
+        for key, places in by_name.items():
+            if not any(place in self.names.returned for place in places):
                 continue
-            key = owner, name + CALLED
-            if done.setdefault(key, places[0]) == places[0] and key in self.links.texts:
-                # The same one, which can be called in more than one way.
-                continue
-            if key in self.links.texts:
+            if len(places) > 1:
                 # Two of one name that differ in what they are given.
-                self.links.texts[key] = (), False
+                if self.links.has_room(*key):
+                    self.links.texts[key] = (), False
                 continue
-            found = self._given_back(places[0])
+            found = self._given_back(next(iter(places)))
             kept = tuple(
                 replace(t, values=t.values[:MAX_VALUES], accepted=t.line in self.facts.accepted) for t in found.texts
             )

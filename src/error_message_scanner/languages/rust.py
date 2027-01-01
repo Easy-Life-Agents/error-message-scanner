@@ -83,7 +83,10 @@ EXPECTED = CallRule(names=frozenset(), goes_to=CONSOLE, text_only=True, has_caus
 SAYS_NOTHING = re.compile(r"(?i)\W*(?:(?:an?|the|it|this|some|should|must|not|to|be|unexpected|unknown|internal|"
                           r"errors?|fail(?:ed|ure|s)?|oops|bug|wrong|went|something|work|works|ok|never|happen)\W*)*")
 
-TEST = re.compile(r"(?<!not\()\b(?:test|rstest|test_case|proptest|quickcheck|bench|wasm_bindgen_test)\b")
+TEST = re.compile(r"#!?\[(?:\w+::)*(?:test|rstest|test_case|proptest|quickcheck|bench|wasm_bindgen_test)[\](]")
+CONDITION = re.compile(r"#!?\[cfg\(")
+# What does not matter in an attribute: its texts and the space in it.
+TEXT_OR_SPACE = re.compile(r'"(?:[^"\\]|\\.)*+"|\s++')
 ABOUT_TEXT = re.compile(r"#\[\s*(?:error|snafu|msg|diagnostic)\s*\(")
 NAMES = {"identifier", "scoped_identifier", "field_expression"}
 # What the macros read here are called. Others are left alone, as what stands in them need not be Rust.
@@ -130,6 +133,24 @@ def _path(node: Node | None) -> str:
     return re.sub(r"::<.*>|<.*>|\s", "", text_of(node), flags=re.DOTALL).replace("::", ".").strip(".")
 
 
+def _is_for_tests(attribute: str) -> bool:
+    """True for `#[tokio::test]` and for a condition that only a test meets, as in `#[cfg(all(test, unix))]`."""
+    said = TEXT_OR_SPACE.sub("", attribute)
+    if TEST.match(said):
+        return True
+    if not CONDITION.match(said):
+        return False
+    inside: list[str] = []
+    for part in re.finditer(r"(\w++)(\()?|\)", said):
+        if part[2]:
+            inside.append(part[1])
+        elif not part[1]:
+            del inside[-1:]
+        elif part[1] == "test" and set(inside) <= {"cfg", "all"}:
+            return True
+    return False
+
+
 class RustPack(CurlyPack):
     name = "Rust"
     extensions = (".rs",)
@@ -160,7 +181,9 @@ class RustPack(CurlyPack):
         # Attributes that hold the text of the error that stands below them.
         self._said: list[tuple[Node, Above]] = []
         # Up to where the code is a test, and whether the next item is one.
-        self._test_until, self._test_next = 0, False
+        # How far the tests go that were met last, and what an attribute of the next one stands in.
+        self._test_until = 0
+        self._test_next: int | None = None
         # Types that are errors, whatever they are called.
         self._errors: set[str] = set()
         # The values given beside each text with signs in it, by the node of the text.
@@ -264,7 +287,7 @@ class RustPack(CurlyPack):
         path = PurePosixPath(rules.path)
         folders = set(path.parts[:-1])
         self._test_until = len(source) + 1 if folders & {"tests", "benches"} or path.stem == "tests" else 0
-        self._test_next, self._said, self._settled = False, [], set()
+        self._test_next, self._said, self._settled = None, [], set()
         self._folder = path.parent
         self._is_root = path.stem in ("mod", "lib", "main")
         self._stem = path.stem
@@ -837,15 +860,21 @@ class RustPack(CurlyPack):
         if not node.is_named:
             return
         if kind in ("attribute_item", "inner_attribute_item"):
-            if TEST.search(text_of(node)[:MAX_NAME]):
-                self._test_next = True
+            if _is_for_tests(text_of(node)[:MAX_NAME]) and state.above is not None:
+                if kind == "inner_attribute_item":
+                    # `#![cfg(test)]` is about all that it stands in.
+                    self._test_until = max(self._test_until, state.above.node.end_byte)
+                else:
+                    self._test_next = state.above.node.id
             elif not self._in_test(node) and ABOUT_TEXT.match(text_of(node)[:MAX_NAME]):
                 self._said.append((node, state.above))
             return
-        if self._test_next and state.above is not None and state.above.node.type in (
-            "source_file", "declaration_list", "block"
+        if self._test_next is not None and state.above is not None and state.above.node.id == self._test_next and (
+            kind not in self.comment_types
         ):
-            self._test_next, self._test_until = False, max(self._test_until, node.end_byte)
+            # The attribute of a `match` arm stands inside that arm.
+            about = state.above.node if state.above.node.type == "match_arm" else node
+            self._test_next, self._test_until = None, max(self._test_until, about.end_byte)
         if self._said and state.above is not None and self._said[-1][1].node == state.above.node and (
             kind not in self.comment_types
         ):

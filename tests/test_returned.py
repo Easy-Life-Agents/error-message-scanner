@@ -217,3 +217,15 @@ def test_a_raw_error_handed_to_a_function_stays_a_raw_error():
         "load().catch(function (err) { root.innerHTML = box('Your account', err.message); });"
     )
     assert "raw-error-on-screen" in [one.rule for one in scan_source("a.js", code.encode()).findings]
+
+
+@pytest.mark.parametrize("first, second", [(0, 1), (1, 0)])
+def test_a_method_with_an_unknown_text_is_not_taken_for_one_of_the_same_name(tmp_path, first, second):
+    both = (
+        "public static String text(int code) { return lookup(code); }",
+        'public static String text() { return "Could not save the order"; }',
+    )
+    (tmp_path / "Texts.java").write_text(f"public class Texts {{\n{both[first]}\n{both[second]}\n}}\n")
+    use = "public class Use { void a() { throw new IllegalStateException(Texts.text(5)); } }\n"
+    (tmp_path / "Use.java").write_text(use)
+    assert [m.text for m in scan(tmp_path, all_messages=True).messages] == [None]

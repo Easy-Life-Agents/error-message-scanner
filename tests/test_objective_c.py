@@ -246,3 +246,10 @@ def test_a_file_made_to_keep_it_busy(code):
     begun = time.process_time()
     scan_source("a.m", code.encode())
     assert time.process_time() - begun < 15
+
+
+def test_an_error_read_in_one_method_is_not_read_in_another():
+    gives = "NSError *e; [data writeToFile:path options:0 error:&e];"
+    reads = '- (void)other { NSError *e; [api a:1 error:&e]; if (e) { NSLog(@"Could not write %@: %@", path, e); } }'
+    assert rules(gives, reads) == ["suppressed-error"]
+    assert rules(gives + " [api run:^{ [self show:e]; }];", reads) == []
