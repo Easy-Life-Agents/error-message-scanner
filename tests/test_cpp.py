@@ -308,7 +308,7 @@ def test_a_file_that_is_read_in_part_says_so():
     ({"include/a.h": "void f();\n", "src/b.cpp": "int a;\n"}, {"C++": 2}, {}),
     ({"a.h": "namespace a {\nvoid f();\n}\n", "b.c": "int a;\n"}, {"C": 1, "C++": 1}, {}),
     ({"a.h": "#include <string>\nvoid f(std::string a);\n"}, {"C++": 1}, {}),
-    ({"a.h": "#import <Foundation/Foundation.h>\n", "b.cpp": "int a;\n"}, {"C++": 1}, {"Objective-C": 1}),
+    ({"a.h": "#import <Foundation/Foundation.h>\n", "b.cpp": "int a;\n"}, {"C++": 1, "Objective-C": 1}, {}),
 ])
 def test_a_header(tmp_path, files, found, unread):
     result = project(tmp_path, files)

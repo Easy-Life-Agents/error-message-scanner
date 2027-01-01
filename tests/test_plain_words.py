@@ -119,6 +119,7 @@ def test_a_comment_as_the_report_writes_it_is_accepted():
         "C#": ("a.cs", "class A { void F() { try { G(); } catch (Exception e) { COMMENT\n} } }\n"),
         "C++": ("a.cpp", "void f() { try { g(); } catch (const std::exception& e) { COMMENT\n} }\n"),
         "C": ("a.c", "void f(void) { chdir(path); COMMENT\n}\n"),
+        "Objective-C": ("a.m", "void f(void) { @try { [a b]; } @catch (NSException *e) { COMMENT\n} }\n"),
         "Twig": ("a.twig", "{% include 'a.twig' ignore missing %} COMMENT\n"),
     }
     assert set(code) == set(SIGNS) and set(SIGNS) <= {pack.name for pack in PACKS}

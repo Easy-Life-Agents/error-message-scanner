@@ -35,6 +35,7 @@ open for discussion.
 | C# | `ILogger`, Serilog, NLog, log4net, ASP.NET results, `ModelState`, `MessageBox`, `[Required(ErrorMessage = …)]` |
 | C++ | `std::cerr`, `spdlog`, glog and Abseil `LOG(ERROR)`, Qt, Boost, `fprintf(stderr, …)`, `MessageBox`, a `std::error_code` nobody reads |
 | C | `fprintf(stderr, …)`, `perror`, `err` and `warn`, `syslog`, GLib, Linux `pr_err` and `dev_err`, errors of Python, Lua, PHP and PostgreSQL extensions, results nobody reads, `exit(1)` with no message |
+| Objective-C | `NSError` and `NSException`, `NSLog`, CocoaLumberjack, `os_log_error`, `NSAssert`, alerts, `error:nil`, errors a block is given and never looks at |
 | Twig | Translated text, error boxes, `ignore missing`, JavaScript in a `<script>` |
 | HTML | Error boxes and scripts, also in pages with Jinja or Django marks |
 | Svelte | Scripts, functions in the markup, error boxes, `{:catch}` blocks |
@@ -65,9 +66,17 @@ for `exit(1)` with no message after a test that says nothing itself. `(void)writ
 meant, and is left alone, and so are calls that only tidy up, such as `close`. A macro that hands its text to one of these
 calls, such as `#define DIE(...) fatal(__VA_ARGS__)`, is followed like a function.
 
-A `.h` file is C++ when there is C++ in it, or when all the code beside it is C++. It is C otherwise.
+Objective-C mostly reports a failure by handing out an `NSError`. There the scanner looks for a call that could say why it
+fails and is given `error:nil`, for an error that is asked for and never read, and for a completion block that never looks
+at its error. An empty `failure:^(NSError *error) {}` counts as an empty `@catch`. `error:nil` is left alone in calls that
+only tidy up, such as `removeItemAtPath:error:`, and `(void)[…]` says that it is meant. `NSLog` is for any kind of line, so
+only the lines that speak of an error are judged. An error whose details are put together in several steps is listed as not
+judged. Objective-C++ (`.mm`) is not read, and a `.m` file of MATLAB is counted as MATLAB.
 
-In C and C++, what a macro stands for is only known to a compiler. Those that get in the way of reading a file are passed over, and a file where that is not
+A `.h` file is C++ when there is C++ in it, or when all the code beside it is C++. It is Objective-C when there is
+Objective-C in it, and C otherwise.
+
+In C, C++ and Objective-C, what a macro stands for is only known to a compiler. Those that get in the way of reading a file are passed over, and a file where that is not
 enough is named as read only in part: what it does find there is still worth reading. In big projects with many macros
 that is a tenth to a half of the files. Where an `#if` cuts a statement in two, only its first part is read. A `catch` with
 such a macro in it is never called silent.
@@ -81,7 +90,6 @@ The list stays open, and languages are added one at a time. These come next, in 
 
 | Language | Why it is not simply like the others |
 |---|---|
-| Objective-C | `NSError` and `@catch` |
 | Go | An error is a value, which can be left unread with `_` |
 | Kotlin | Exceptions as in Java, and `runCatching` |
 

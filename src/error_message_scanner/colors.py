@@ -83,6 +83,13 @@ WORDS_OF = {
         "NULL true false void bool char short int long float double signed unsigned size_t const static inline extern "
         "volatile register restrict struct union enum typedef sizeof",
     ),
+    "Objective-C": (
+        f"{CURLY_CONTROL} goto in",
+        "nil Nil NULL YES NO true false void bool BOOL char short int long float double signed unsigned id SEL IMP "
+        "instancetype NSInteger NSUInteger const static inline extern volatile struct union enum typedef sizeof self "
+        "super interface implementation protocol property synthesize dynamic selector end import autoreleasepool "
+        "synchronized nonatomic atomic strong weak copy assign retain readonly readwrite nullable nonnull",
+    ),
     "JavaScript": SCRIPT,
     "TypeScript": (
         SCRIPT[0],
@@ -133,6 +140,7 @@ CODE = {
     "C#": CURLY,
     "C++": CURLY,
     "C": CURLY,
+    "Objective-C": CURLY,
     "JavaScript": CURLY,
     "TypeScript": CURLY,
 }

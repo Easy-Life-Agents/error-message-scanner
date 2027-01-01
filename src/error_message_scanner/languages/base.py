@@ -26,7 +26,7 @@ from ..model import (
     Told,
 )
 from ..rules import CallRule, Rules
-from .follow import OWN, TWO_PLACES, Follower, Held, Names, Valued, class_name, text_of
+from .follow import OWN, TWO_PLACES, Follower, Held, Names, Valued, class_name, name_node, text_of
 
 ACCEPT = re.compile(r"error-scan:\s*ok\b[\s:-]*+(?!<your reason>)(.*)", re.IGNORECASE)
 
@@ -534,7 +534,7 @@ class LanguagePack:
         for node, above in asked:
             in_class = node.type in self.class_types
             if in_class:
-                name, owner = text_of(node.child_by_field_name("name")), ""
+                name, owner = text_of(name_node(node)), ""
             else:
                 function = self.read_function(node, above)
                 name, owner = function.name if function is not None else "", class_name(above)

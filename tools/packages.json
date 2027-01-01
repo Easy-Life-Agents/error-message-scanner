@@ -330,6 +330,36 @@
   "sha256": "97bc80a224d48215d4e6e6376bf30d114f4c317b8145ff1b02afe785d4ba7bdd"
  },
  {
+  "package": "tree-sitter-objc",
+  "system": "linux-x86_64-glibc",
+  "url": "https://files.pythonhosted.org/packages/60/cd/a153a4268b9b405a69ee3e427f19fc570a3c63d4b4d7766bee5a7ba28744/tree_sitter_objc-3.0.2-cp39-abi3-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "sha256": "e71282ac9c096a966bf2fa6a4ecdbea4bd037d3e01ea4aa9bbc64d9a4c0022f6"
+ },
+ {
+  "package": "tree-sitter-objc",
+  "system": "linux-aarch64-glibc",
+  "url": "https://files.pythonhosted.org/packages/bd/d8/fa3808fad119b0d4ba47453ad69c7520649ddc7d0716c087443c1aa4a03c/tree_sitter_objc-3.0.2-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+  "sha256": "30b6f9cd49593bac50161a6de6e1b8d591b318d64b33b8bde5385faa05461084"
+ },
+ {
+  "package": "tree-sitter-objc",
+  "system": "linux-x86_64-musl",
+  "url": "https://files.pythonhosted.org/packages/8c/16/46acba3a303776b719064970ad40de6a4a8a71a17bf84d188fec05886689/tree_sitter_objc-3.0.2-cp39-abi3-musllinux_1_2_x86_64.whl",
+  "sha256": "d288d5ad4951fa31eeaf39972b39b41694eec8cc70739d48e745357c2e2c4aad"
+ },
+ {
+  "package": "tree-sitter-objc",
+  "system": "macos-x86_64",
+  "url": "https://files.pythonhosted.org/packages/f4/c9/39436200acd5db5c229845857eda011a102fd01d0fdb5fee82961842d558/tree_sitter_objc-3.0.2-cp39-abi3-macosx_10_9_x86_64.whl",
+  "sha256": "bd25b3c4ca99263c0898aa7a362a1b8d9bb642692ae9ddd357755586019b1544"
+ },
+ {
+  "package": "tree-sitter-objc",
+  "system": "macos-aarch64",
+  "url": "https://files.pythonhosted.org/packages/32/11/051f22252ee02ac3d0ca00ebcd99476da586b5d916390dc2f251e610ca7c/tree_sitter_objc-3.0.2-cp39-abi3-macosx_11_0_arm64.whl",
+  "sha256": "9fa8b1221d2651a51cf42e1551c0804e9f48707da70f41f3195910c599b5522b"
+ },
+ {
   "package": "tree-sitter-typescript",
   "system": "linux-x86_64-glibc",
   "url": "https://files.pythonhosted.org/packages/49/d1/a71c36da6e2b8a4ed5e2970819b86ef13ba77ac40d9e333cb17df6a2c5db/tree_sitter_typescript-0.23.2-cp39-abi3-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl",

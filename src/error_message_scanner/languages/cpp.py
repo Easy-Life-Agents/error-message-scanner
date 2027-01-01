@@ -45,9 +45,9 @@ FOR_ERRORS = re.compile(
 # A value that says that something failed, such as `Status::Failure`.
 SAYS_FAILED = re.compile(r"(?:\w+(?:::|_))+(?i:fail|failed|failure|error)")
 # A text that is nothing but the place for another one.
-ONLY_A_PLACE = re.compile(r"\s*(?:%s|\{\})\s*")
+ONLY_A_PLACE = re.compile(r"\s*(?:%s|%@|\{\})\s*")
 # A place for a value in a format, a word, and a name for a message.
-CONVERSION = re.compile(r"%[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?(?:hh?|ll?|[zjtLq])?[a-zA-Z%]")
+CONVERSION = re.compile(r"%[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?(?:hh?|ll?|[zjtLq])?[a-zA-Z%@]")
 WORD = re.compile(r"[^\W\d_]{2}")
 IS_MESSAGE = re.compile(r"(?i)^\w*(?:msg|message|text|reason|fmt|desc)\w*$")
 IS_VALUE = re.compile(r"(?i)^\w*(?:data|buf|buffer|line|name|path|file|dir|argv?|key|value|url|host)(?:\[[^\]]*\])?$")
@@ -95,7 +95,13 @@ JOINING = {"StrCat", "concat"}
 NUMBER_SIGN = re.compile(r"(?:PRI|SCN)\w+|KERN_[A-Z]+")
 STRINGS = re.compile(r'(?:u8|[uUL])?"((?:[^"\\]|\\.)*)"')
 ESCAPE = re.compile(r"\\.")
-ONLY_STRINGS = re.compile(r'(?:\s*(?:u8|[uUL])?"(?:[^"\\]|\\.)*")+\s*(?://.*|/\*.*\*/\s*)?')
+ONLY_STRINGS = re.compile(r'(?:\s*(?:u8|[uUL]|@)?"(?:[^"\\]|\\.)*")+\s*(?://.*|/\*.*\*/\s*)?')
+# The same inside a call that looks for its translation, with a remark for translators behind it.
+TRANSLATED = re.compile(
+    r'\s*(?:_|N_|gettext|tr|TEXT|_T|NSLocalizedString(?:FromTable(?:InBundle)?)?)\s*'
+    r'\(((?:\s*(?:u8|[uUL]|@)?"(?:[^"\\]|\\.)*")++)\s*(?:,.*)?\)\s*',
+    re.DOTALL,
+)
 NOTHING = {"{}", "()", "nullptr", 'L""', "std::string()", "std::string{}", "string()", "QString()", "QString{}"}
 
 ERROR_CODE = re.compile(r"(?:^|::)error_code$")
@@ -193,6 +199,9 @@ class CppPack(CurlyPack):
         "assignment_expression", "for_range_loop", "parameter_declaration", "preproc_def", "preproc_function_def",
     }
     finds_by = "include"
+    # Macros to take out beside those of every such language, and what says why something failed.
+    macros = ()
+    says_why = SYSTEM_ERROR
     joined_by = "::"
     bare_is_member = True
     handler_type = "catch_clause"
@@ -212,7 +221,7 @@ class CppPack(CurlyPack):
 
     def parse(self, parser: Parser, source: bytes) -> Tree:
         """The tree of the code without the macros its parser cannot read, whose nodes hold the code as it was."""
-        plain, tree, whole = without_macros(source, parser.parse)
+        plain, tree, whole = without_macros(source, parser.parse, self.macros)
         self.now = Reading(source, whole, self.now.is_header)
         if plain == source:
             return tree
@@ -439,7 +448,8 @@ class CppPack(CurlyPack):
                 self._note_name(self._declared(node.child_by_field_name("declarator")), node, None, around, state)
         elif kind == "preproc_def":
             name, value = text_of(node.child_by_field_name("name")), node.child_by_field_name("value")
-            if value is not None and ONLY_STRINGS.fullmatch(text_of(value)[:LONG * 10]):
+            given = text_of(value)[:LONG * 10]
+            if value is not None and (ONLY_STRINGS.fullmatch(given) or TRANSLATED.fullmatch(given)):
                 # It holds from here on, whatever function or class it is written in.
                 self._note_home(name, "" if self.now.is_header else UNKNOWN_HOME)
                 state.facts.names.put_member("", name, node, value, above)
@@ -775,7 +785,7 @@ class CppPack(CurlyPack):
                 # What stands before the text, such as a context, is not the item.
                 arguments.positional, rule = arguments.positional[rule.message :], replace(rule, message=0)
             if not self._says_nothing(arguments, rule, state.rules) and not self._is_told_quietly(name, state):
-                state.report(node, shown, rule, arguments, bool(SYSTEM_ERROR.search(arguments.source)))
+                state.report(node, shown, rule, arguments, self._tells_why(arguments))
             return
         if name in WRITES_TEXT and arguments.positional:
             self._note_written(node, arguments.positional[0], state)
@@ -784,6 +794,9 @@ class CppPack(CurlyPack):
             state.follow_call(node, receiver, name, arguments)
             if receiver != "std" and name not in state.rules.wrappers:
                 self._note_given(node, arguments, state)
+
+    def _tells_why(self, arguments: Arguments) -> bool:
+        return bool(self.says_why.search(arguments.source))
 
     def _says_nothing(self, arguments: Arguments, rule: CallRule, rules: Rules) -> bool:
         """True for a format such as `"%02x "`, which writes a value and no word about it."""
@@ -846,7 +859,8 @@ class CppPack(CurlyPack):
         behind = [n for n in arguments.positional if n.start_byte > picked.start_byte]
         if len(behind) == 1 and ONLY_A_PLACE.fullmatch(message.literal) and not IS_VALUE.search(text_of(behind[0])):
             return behind[0]
-        if len(behind) > 1 and "%s" in message.literal and not WORD.search(CONVERSION.sub("", message.literal)):
+        only_values = not WORD.search(CONVERSION.sub("", message.literal))
+        if len(behind) > 1 and ("%s" in message.literal or "%@" in message.literal) and only_values:
             # `fprintf(stderr, "%s: %s\n", program, message)`
             told = (n for n in behind if self.holds_text(n, rules) or IS_MESSAGE.search(text_of(n)[:MAX_NAME]))
             return next(told, picked)
@@ -1029,7 +1043,8 @@ class CppPack(CurlyPack):
 
     def add_string(self, node: Node, message: Message) -> None:
         if node.type == "preproc_arg":
-            for found in STRINGS.finditer(text_of(node)):
+            translated = TRANSLATED.fullmatch(text_of(node)[:LONG * 10])
+            for found in STRINGS.finditer(translated[1] if translated else text_of(node)):
                 message.add_literal(ESCAPE.sub(lambda sign: '"' if sign[0] == '\\"' else " ", found[1]))
             return
         for child in node.named_children:

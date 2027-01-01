@@ -9,6 +9,7 @@ from .csharp import CSharpPack
 from .html import HtmlPack
 from .java import JavaPack
 from .javascript import JavaScriptPack
+from .objective_c import ObjectiveCPack
 from .php import PhpPack
 from .python import PythonPack
 from .shell import ShellPack
@@ -18,7 +19,7 @@ from .typescript import TypeScriptPack
 
 PACKS: tuple[LanguagePack, ...] = (
     PythonPack(), PhpPack(), JavaScriptPack(), TypeScriptPack(), JavaPack(), CSharpPack(), CppPack(), CPack(),
-    TwigPack(), HtmlPack(), SveltePack(), ShellPack(),
+    ObjectiveCPack(), TwigPack(), HtmlPack(), SveltePack(), ShellPack(),
 )
 
 BY_EXTENSION = {extension: pack for pack in PACKS for extension in pack.extensions}

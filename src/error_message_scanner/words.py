@@ -35,10 +35,12 @@ KEEP_IN_LOG = "Write the text of the error in the log, so that it is not lost."
 EXAMPLE = "Could not save invoice 412: the database is locked. Try again in a minute."
 SIGNS = {"Python": "# {}", "Shell": "# {}", "PHP": "// {}", "JavaScript": "// {}", "TypeScript": "// {}",
          "Java": "// {}", "C#": "// {}", "C++": "// {}", "C": "/* {} */",
+         "Objective-C": "// {}",
          "Twig": "{{# {} #}}"}
 # What a catch looks like that gives the error a name.
 NAMED = {"PHP": ("$e", "catch (\\Exception $e)"), "Java": ("e", "catch (Exception e)"),
-         "C#": ("e", "catch (Exception e)"), "C++": ("e", "catch (const std::exception& e)")}
+         "C#": ("e", "catch (Exception e)"), "C++": ("e", "catch (const std::exception& e)"),
+         "Objective-C": ("exception", "@catch (NSException *exception)")}
 NAME = re.compile(r"\$?[^\W\d]\w{0,39}")
 
 
@@ -88,6 +90,8 @@ def lost_cause(language: str, caught: str, source: str) -> tuple[str, str]:
         "C#": f"{first}Then give it to the new one as its inner error, for example: new ...(message, {name})",
         "C++": f"{first}Put `{name}.what()` in the text of the new one, or raise it with "
         "`std::throw_with_nested(...)`, which keeps the first error as well.",
+        "Objective-C": f"{first}Put `{name}.reason` in the text of the new one, or write `@throw;`, which raises the "
+        "same error again.",
     }.get(
         language,
         f"{first}Then give it to the new one as its cause, for example: new Error(message, {{ cause: {name} }})",
@@ -146,6 +150,32 @@ def result_not_read(name: str, gives_code: bool) -> tuple[str, str]:
     )
 
 
+ASK_FOR_ERROR = (
+    "Give it a place for the error, as in `NSError *error = nil; ... error:&error`. When it fails, write in the log "
+    f"what failed, with `error.localizedDescription`.\n{on_purpose('Objective-C')}"
+)
+ERROR_NOT_ASKED = (
+    "This call can say why it fails, and nobody asks it to. If it fails, the reason is lost.", ASK_FOR_ERROR,
+)
+ERROR_NOT_READ = (
+    "This call puts the reason in a variable when it fails, and nothing reads that variable. If it fails, the reason "
+    "is lost.",
+    "Check the result of the call, and when it failed, write in the log what failed, with "
+    f"`error.localizedDescription`.\n{on_purpose('Objective-C')}",
+)
+RESULT_NOT_READ = (
+    "This call says only in its result that it failed, and nothing looks at that result. If it fails, nobody is told.",
+    f"Check the result, and write in the log what failed.\n{on_purpose('Objective-C')}",
+)
+ERROR_NOT_GIVEN = (
+    "Nothing is given here to run when this fails. If it fails, nobody is told.",
+    f"Give it a block that writes in the log what failed and why.\n{on_purpose('Objective-C')}",
+)
+ERROR_NOT_LOOKED_AT = (
+    "This block is given the error when the work fails, and never looks at it. If it fails, nobody is told why.",
+    "Begin the block with a test on the error, and write in the log what failed, with `error.localizedDescription`.\n"
+    f"{on_purpose('Objective-C')}",
+)
 MISSING_TEMPLATE = (
     "If this template is missing, that part of the page is left out and nobody is told.",
     f"Take out `ignore missing`, so that a missing template is noticed.\n{on_purpose('Twig')}",

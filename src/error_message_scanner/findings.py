@@ -29,7 +29,8 @@ MAX_SHOWN = 2000
 # Languages whose plainest error is called Error and not Exception.
 # The plainest errors of a language beside those that others have as well.
 ALSO_GENERIC = {"C#": {"ApplicationException", "SystemException", "InvalidOperationException"},
-                "C++": {"exception", "runtime_error", "logic_error"}}
+                "C++": {"exception", "runtime_error", "logic_error"},
+                "Objective-C": {"NSError", "NSException"}}
 NAMES_ERRORS = {"JavaScript", "TypeScript", "Java", "Twig", "HTML", "Svelte"}
 
 

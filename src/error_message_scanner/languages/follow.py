@@ -59,6 +59,10 @@ CATCHES = {"except_clause", "except_group_clause", "catch_clause"}
 BEGUN = TRIES | {"do_statement"}
 SWITCHES = {"switch_body", "switch_block"}
 # What stands before a name that belongs to the class the code is in.
+# Among how many of its first parts the name of such a class is looked for.
+FIRST_WORDS = 12
+# The two halves of a class in Objective-C.
+OBJECT_CLASSES = frozenset({"class_interface", "class_implementation"})
 OWN = {"self", "cls", "this", "$this", "static"}
 # What stands before a call whose answer comes later.
 WAITED = {"await", "await_expression"}
@@ -208,7 +212,16 @@ def text_of(node: Node | None) -> str:
 
 def class_name(above: Above | None) -> str:
     owner = above.owner if above is not None else None
-    return text_of(owner.child_by_field_name("name")) if owner is not None else ""
+    return text_of(name_node(owner)) if owner is not None else ""
+
+
+def name_node(owner: Node) -> Node | None:
+    """The name of a class. Objective-C writes it first and calls it nothing."""
+    if owner.type in OBJECT_CLASSES:
+        # It stands near the start. A list of all the methods would be made again for each of them.
+        first = (owner.child(place) for place in range(min(owner.child_count, FIRST_WORDS)))
+        return next((c for c in first if c is not None and c.type == "identifier"), None)
+    return owner.child_by_field_name("name")
 
 
 class _LookedEnough(Exception):  # noqa: N818 - it ends the search and is no error

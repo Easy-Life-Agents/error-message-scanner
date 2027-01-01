@@ -184,3 +184,13 @@ def test_a_function_in_c(tmp_path, capsys):
     put(tmp_path, {"a.c": code})
     found = told(capsys, tmp_path)
     assert [(one["kind"], one["name"], one["text"]) for one in found] == [("function", "pay", "Sends the money.")]
+
+
+def test_a_method_in_objective_c(tmp_path, capsys):
+    code = "@implementation Shop\n/// Sends the money.\n- (void)pay:(int)id to:(NSString *)name\n{\n" \
+           '  DDLogError(@"The order was not paid");\n}\n@end\n'
+    put(tmp_path, {"Shop.m": code})
+    found = told(capsys, tmp_path)
+    assert [(one["kind"], one["name"], one["text"]) for one in found] == [
+        ("function", "pay:to:", "Sends the money."),
+    ]

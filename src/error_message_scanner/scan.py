@@ -41,7 +41,7 @@ UNCHECKED = {
     ".scala": "Scala", ".pl": "Perl", ".ps1": "PowerShell",
     ".dart": "Dart", ".lua": "Lua", ".groovy": "Groovy",
     ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".clj": "Clojure", ".fs": "F#", ".vb": "Visual Basic",
-    ".m": "Objective-C", ".mm": "Objective-C", ".r": "R", ".jl": "Julia", ".pyx": "Cython",
+    ".mm": "Objective-C++", ".r": "R", ".jl": "Julia", ".pyx": "Cython",
     ".zsh": "Zsh", ".psm1": "PowerShell", ".bat": "Batch", ".cmd": "Batch", ".sql": "SQL", ".asp": "ASP",
     ".aspx": "ASP.NET", ".cshtml": "Razor", ".razor": "Razor", ".jsp": "JSP", ".cfm": "ColdFusion",
 }
@@ -49,6 +49,10 @@ UNKNOWN = "unknown"
 # C and C++ share this extension. In a file of its own, these words say that it is C++.
 HEADER = ".h"
 C, CPP, OBJECTIVE_C = "C", "C++", "Objective-C"
+# The mix of the last two, which no parser here reads.
+OBJECTIVE_CPP = "Objective-C++"
+# Files of MATLAB end in `.m` as well, and begin with a remark or a function.
+IN_MATLAB = re.compile(rb"\A(?:\xef\xbb\xbf)?\s*(?:%|function\b|classdef\b|clear\b|clc\b|close all\b)")
 IN_CPP = re.compile(
     rb"^[ \t]*(?:class\s+\w+[^;()]{0,300}\{|namespace\b[^;{]{0,200}\{|template\s*<|(?:public|private|protected)\s*:"
     rb"|using\s+(?:namespace\b|\w+\s*=|[\w:]+;))"
@@ -230,6 +234,8 @@ def language_of(file: Path, links: bool = True) -> str | None:
         # Videos and Qt's translations have the same extension.
         if _is_video(first) or first.lstrip(b"\xef\xbb\xbf \r\n\t").startswith((b"<?xml", b"<!DOCTYPE TS")):
             return None
+    if suffix == ".m" and IN_MATLAB.match(first_bytes(file, links)):
+        return "MATLAB"
     if suffix in BY_EXTENSION:
         return BY_EXTENSION[suffix].name
     if suffix in UNCHECKED:
@@ -248,7 +254,7 @@ def _header_language(file: Path, beside: dict[Path, set[str]], links: bool) -> s
     """What a header is written in, which its name does not tell. `beside` holds the languages in each folder."""
     source = read_file(str(file), MAX_BYTES, links=links)
     if IN_OBJECTIVE_C.search(source):
-        return OBJECTIVE_C
+        return OBJECTIVE_CPP if IN_CPP.search(source) else OBJECTIVE_C
     if IN_CPP.search(source):
         return CPP
     near = next((beside[folder] for folder in file.parents if folder in beside), {C})
@@ -531,6 +537,17 @@ def _scan_file_apart(
         return FileResult(shown, problem=f"{shown}: could not be checked ({type(error).__name__}: {error})")
 
 
+def _named_in_objective_c(source: bytes, names: frozenset[str]) -> Counter[str]:
+    """How often functions, and methods such as `save:error:`, are named. Of a method the first word is looked for."""
+    named: Counter[str] = Counter()
+    for name in names:
+        first, colon, _ = name.partition(":")
+        end = rb"\s{0,20}:" if colon else rb"\s{0,20}[(\]]"
+        if count := len(re.findall(rb"(?<!\w)" + re.escape(first.encode()) + end, source)):
+            named[name] = count
+    return named
+
+
 def _calls_in(job: Job, names: frozenset[str], apart: bool) -> FileResult:
     """The calls in one file to functions of these names, or only about how many there are of each."""
     full, shown, _, language, _ = job
@@ -545,6 +562,8 @@ def _calls_in(job: Job, names: frozenset[str], apart: bool) -> FileResult:
                 # Also `load?.(id)` and `load<Order>(id)`.
                 "javascript": rb"\s{0,20}(?:\(|\?\.\s{0,9}[(<]|<)",
             }.get(pack.rule_pack, rb"\s{0,20}\(")
+            if pack.name == OBJECTIVE_C:
+                return FileResult(shown, language, named=_named_in_objective_c(source, names))
             found = re.findall(rb"(?<!\w)(" + any_of + rb")" + end, source)
             return FileResult(shown, language, named=Counter(name.decode() for name in found))
         rules = replace(_rules((pack.rule_pack,)), path=shown, calls_to=names)
@@ -735,9 +754,9 @@ def scan(
         if file.suffix.lower() == HEADER:
             headers.append((len(work), file, shown, drupal))
             return
-        if language in (C, CPP):
+        if language in (C, CPP, OBJECTIVE_C):
             for folder in file.parents:
-                beside.setdefault(folder, set()).add(language)
+                beside.setdefault(folder, set()).add(CPP if language == CPP else C)
                 if folder == top:
                     break
         sort(file, shown, drupal, language, len(work))

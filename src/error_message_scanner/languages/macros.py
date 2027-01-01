@@ -58,6 +58,19 @@ FOR_COMPILER = re.compile(
 CALLED = re.compile(rb"^[ \t]*+(\w++)(?=[ \t]*+\()", re.MULTILINE)
 LOOP = re.compile(rb"for_?each|FOR_?EACH")
 DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)\b", re.MULTILINE)
+# What Apple's own headers add to Objective-C.
+IN_OBJECTIVE_C = (
+    (re.compile(
+        rb"(?:\btypedef[ \t]+)?\b(?:NS|CF)_(?:CLOSED_)?(?:ENUM|OPTIONS|ERROR_ENUM)[ \t]*\([^()\n]{0,300}\)(?=\s{0,9}\{)"
+    ), b"enum"),
+    (re.compile(
+        rb"\b(?:_Nonnull|_Nullable|_Null_unspecified|_Nullable_result|NS_NOESCAPE|NS_REFINED_FOR_SWIFT|IBInspectable)\b"
+    ), b""),
+    (re.compile(
+        rb"\b[A-Z_]{0,40}(?:DEPRECATED|AVAILABLE|SWIFT_NAME|FORMAT_FUNCTION)\w*[ \t]*\((?:[^()\n]|\([^()\n]*\))*+\)"
+    ), b""),
+    (re.compile(rb"@(?:onExit|weakify|strongify|unsafeify|keypath)\b(?:[ \t]*\([^()\n]{0,300}\)[ \t]*;?)?"), b""),
+)
 # What can stand on the line before one that is no part of an expression.
 BEFORE = (b";", b"{", b"}", b":", b">", b"*/")
 
@@ -109,9 +122,13 @@ def _before(source: bytes, at: int) -> bytes:
     return b""
 
 
-def _prepared(source: bytes) -> bytes:
+def _prepared(source: bytes, more: tuple[tuple[re.Pattern[bytes], bytes], ...] = ()) -> bytes:
     """Without what can be told by its looks alone."""
     made = bytearray(source)
+    for sign, word in more:
+        for found in sign.finditer(source):
+            _blank(made, *found.span())
+            made[found.start() : found.start() + len(word)] = word
     for sign, word in ((SLOTS, b""), (SIGNALS, b"public")):
         for found in sign.finditer(source):
             start, end = found.span(2) if word else found.span()
@@ -166,10 +183,11 @@ def _without(source: bytes, faults: list[Node], starts: list[int]) -> bytes:
     return bytes(made)
 
 
-def _one_way(source: bytes, faults: list[Node], starts: list[int]) -> tuple[bytes, bool]:
+def _one_way(source: bytes, faults: list[Node], starts: list[int], every: bool = False) -> tuple[bytes, bool]:
     """The code with only the first part of each `#if` that cuts a statement or a block in two.
 
-    No parser reads the half of one. Also tells whether code was left out.
+    No parser reads the half of one. With `every`, the lines of all others are taken out as well, and the code in them
+    stays. Also tells whether code was left out.
     """
     made, lost = bytearray(source), False
     rows = sorted({node.start_point[0] for node in faults} | {node.end_point[0] for node in faults})
@@ -192,26 +210,34 @@ def _one_way(source: bytes, faults: list[Node], starts: list[int]) -> tuple[byte
         first = bisect_right(starts, places[0][0]) - 1
         at = bisect_left(rows, first)
         part = source[places[0][1] : places[1][0]]
+        cut = True
         if part.count(b"{") == part.count(b"}"):
-            whole = part.count(b"(") == part.count(b")") and part.rstrip().endswith((b";", b"}", b"*/", b":", b","))
-            if at == len(rows) or rows[at] > row + 1 or whole or not part.strip():
-                continue
-        for start, stop in (places[0], places[-1]):
+            last = part.rstrip()[-LONGEST:].split(b"\n")[-1]
+            ends = last.endswith((b";", b"}", b"*/", b":", b",")) or b"; //" in last
+            ends = ends or last.lstrip().startswith((b"#", b"//"))
+            whole = part.count(b"(") == part.count(b")") and ends
+            near = every or (at < len(rows) and rows[at] <= row + 1)
+            cut = near and not whole and bool(part.strip())
+        if not cut and not every:
+            continue
+        for start, stop in places:
             _blank(made, start, stop)
-        if len(places) > 2:
+        if cut and len(places) > 2:
             lost = lost or bool(source[places[1][1] : places[-1][0]].strip())
             _blank(made, places[1][0], places[-1][0])
     return bytes(made), lost
 
 
-def without_macros(source: bytes, parse: Callable[[bytes], Tree]) -> tuple[bytes, Tree, bool]:
+def without_macros(
+    source: bytes, parse: Callable[[bytes], Tree], more: tuple[tuple[re.Pattern[bytes], bytes], ...] = ()
+) -> tuple[bytes, Tree, bool]:
     """The code as its parser reads the most of it, of the same length, its tree, and whether all of it is there."""
     tree = parse(source)
     if not tree.root_node.has_error:
         return source, tree, True
     starts = [0, *(found.end() for found in re.finditer(rb"\n", source))]
     plain, faults = source, _faults(tree)
-    made = _prepared(source)
+    made = _prepared(source, more)
     if made != source and _how_bad(left := _faults(tried := parse(made))) < _how_bad(faults):
         plain, tree, faults = made, tried, left
     for _ in range(ROUNDS):
@@ -225,8 +251,14 @@ def without_macros(source: bytes, parse: Callable[[bytes], Tree]) -> tuple[bytes
         if _how_bad(left) >= _how_bad(faults):
             break
         plain, tree, faults = made, tried, left
+    whole = True
     if faults:
         made, lost = _one_way(plain, faults, starts)
-        if made != plain and _how_bad(_faults(tried := parse(made))) < _how_bad(faults):
-            return made, tried, not lost
-    return plain, tree, True
+        if made != plain and _how_bad(left := _faults(tried := parse(made))) < _how_bad(faults):
+            plain, tree, faults, whole = made, tried, left, not lost
+    if faults:
+        made, lost = _one_way(plain, faults, starts, every=True)
+        # One fault can be the whole file, where its classes are no longer known, and several small ones are better.
+        if made != plain and _how_bad(left := _faults(tried := parse(made)))[::-1] < _how_bad(faults)[::-1]:
+            return made, tried, whole and not lost
+    return plain, tree, whole

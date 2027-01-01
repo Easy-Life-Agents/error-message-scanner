@@ -46,6 +46,7 @@ PACKAGES = {
     "tree-sitter-c-sharp": "0.25.2",
     "tree-sitter-cpp": "0.23.4",
     "tree-sitter-c": "0.24.2",
+    "tree-sitter-objc": "3.0.2",
     "tree-sitter-typescript": "0.23.2",
     "tree-sitter-bash": "0.25.1",
 }
