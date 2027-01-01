@@ -78,6 +78,11 @@ WORDS_OF = {
         "namespace using typedef typename template concept requires operator this sizeof alignof alignas decltype "
         "noexcept static_cast dynamic_cast const_cast reinterpret_cast static_assert and or not",
     ),
+    "C": (
+        f"{CURLY_CONTROL} goto",
+        "NULL true false void bool char short int long float double signed unsigned size_t const static inline extern "
+        "volatile register restrict struct union enum typedef sizeof",
+    ),
     "JavaScript": SCRIPT,
     "TypeScript": (
         SCRIPT[0],
@@ -127,6 +132,7 @@ CODE = {
     "Java": CURLY,
     "C#": CURLY,
     "C++": CURLY,
+    "C": CURLY,
     "JavaScript": CURLY,
     "TypeScript": CURLY,
 }

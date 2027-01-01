@@ -146,9 +146,11 @@ def _judge(
         return None, report.reason, None, []
     if report.message is None and report.call.startswith("exit "):
         finding = add(
-            "no-message", "medium", *where, f"The script stops here with code {report.call[5:]} and says nothing. "
-            "Whoever runs it cannot see why.",
-            suggestion="Before this line, write what was wrong and what to do next to the error output (`>&2`).",
+            "no-message", "medium", *where,
+            f"The {'program' if language == 'C' else 'script'} stops here with code {report.call[5:]} and says "
+            "nothing. Whoever runs it cannot see why.",
+            suggestion="Before this line, write what was wrong and what to do next to the error output "
+            f"({'`stderr`' if language == 'C' else '`>&2`'}).",
             goes_to=report.goes_to, score=0,
         )
         return finding, None if finding else ACCEPTED, 0, []

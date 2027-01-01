@@ -70,7 +70,7 @@ NAMED_LEVELS = {
     "severe": "error", "e": "error", "w": "warning", "wtf": "critical",
 }
 GIVEN_LEVEL = re.compile(
-    r"\b(?:E_USER_|WATCHDOG_|LOG_|TYPE_|(?:Rfc)?LogLevel::|logging\.|Level\.)(SEVERE|EMERGENCY|EMERG|ALERT|CRITICAL|CRIT|ERROR|ERR|WARNING)\b|"
+    r"\b(?:E_USER_|WATCHDOG_|LOG_|TYPE_|(?:Rfc)?LogLevel::|logging\.|Level\.|LL_|KERN_|AV_LOG_|G_LOG_LEVEL_)(SEVERE|EMERGENCY|EMERG|ALERT|CRITICAL|CRIT|ERROR|ERR|WARNING)\b|"
     r"\bLogLevel\.(Critical|Fatal|Error|Warning|Warn)\b|"
     r"^['\"](error|warning)['\"]$"
 )
@@ -250,6 +250,10 @@ class LanguagePack:
     def bare_owner(self, above: Above | None) -> str:
         """What a name belongs to that is no variable and has nothing before it."""
         return ""
+
+    def is_quiet(self, name: str) -> bool:
+        """True for a function whose name says that it tells what the program does, and not what failed."""
+        return False
 
     def is_handler(self, node: Node, above: Above | None) -> bool:
         return node.type == self.handler_type

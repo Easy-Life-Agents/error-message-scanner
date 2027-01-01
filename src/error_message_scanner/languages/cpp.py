@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import islice
 
 import tree_sitter_cpp
 from tree_sitter import Node, Parser, Tree
 
-from ..linked import OR_OUTSIDE
-from ..model import MAX_NAME, FileFacts, Function, Handler, Message, Report, Suppression
+from ..linked import OR_OUTSIDE, Key, PassedOn, Step
+from ..model import CONSOLE, MAX_NAME, FileFacts, Function, Handler, Message, Report, Suppression
 from ..rules import CallRule, Rules
 from ..words import CODE_NOT_READ
 from .base import MAX_DEPTH, OWN, PARENT_MESSAGE, RAISED, Above, Arguments, State, line_of, mentions, text_of
@@ -46,6 +46,14 @@ FOR_ERRORS = re.compile(
 SAYS_FAILED = re.compile(r"(?:\w+(?:::|_))+(?i:fail|failed|failure|error)")
 # A text that is nothing but the place for another one.
 ONLY_A_PLACE = re.compile(r"\s*(?:%s|\{\})\s*")
+# A place for a value in a format, a word, and a name for a message.
+CONVERSION = re.compile(r"%[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?(?:hh?|ll?|[zjtLq])?[a-zA-Z%]")
+WORD = re.compile(r"[^\W\d_]{2}")
+IS_MESSAGE = re.compile(r"(?i)^\w*(?:msg|message|text|reason|fmt|desc)\w*$")
+IS_VALUE = re.compile(r"(?i)^\w*(?:data|buf|buffer|line|name|path|file|dir|argv?|key|value|url|host)(?:\[[^\]]*\])?$")
+# The number or the text of an error of the system.
+SYSTEM_ERROR = re.compile(r"(?i)errno\b|GetLastError|%m\b")
+NOTICE = re.compile(r"ereport\s*\(\s*(?:DEBUG\d?|LOG|INFO|NOTICE)\b")
 # What is there to say that a value is not used.
 UNUSED = re.compile(r"(?i)(?:\w*_)?(?:unused|unreferenced|ignore)(?:_\w+)?")
 
@@ -64,8 +72,18 @@ STREAM_LEVELS = (
 TEXT_STREAM = re.compile(r"(?:^|::)w?o?stringstream$|^QTextStream$")
 TEXT_CLASS = re.compile(r"(?:^|::)w?string$|^(?:QString|CString\w?|wxString)$")
 # Calls that write to the stream they are given.
-TO_STREAM = {"fprintf", "vfprintf", "fputs", "fputws", "fwprintf", "print", "println"}
-GIVEN_STREAM = re.compile(r"(?:std::)?(?:stderr|stdout)")
+TO_STREAM = {"fprintf", "vfprintf", "fputs", "fputws", "fwprintf", "print", "println", "fwrite", "write"}
+GIVEN_STREAM = re.compile(r"(?:std::)?(?:stderr|stdout)|STD(?:ERR|OUT)_FILENO")
+# Calls that are given a level, which says whether they are about an error.
+TO_LEVEL = {"printk", "elog", "serverLog", "av_log", "g_log", "RedisModule_Log"}
+LEVEL_GIVEN = re.compile(r"(?:\w+_)?[A-Z]+[1-5]?\b|\"\w+\"")
+# Calls that write a text in the variable they are given first.
+WRITES_TEXT = {
+    "snprintf", "sprintf", "xsnprintf", "asprintf", "xasprintf", "vasprintf", "strcpy", "strncpy", "strlcpy", "strscpy",
+    "swprintf", "sprintf_s", "strcpy_s", "msnprintf", "curl_msnprintf",
+}
+# Calls that only read one.
+READS_TEXT = re.compile(r"(?:str|wcs|mem)n?(?:case)?(?:len|cmp|chr|rchr|str)|sizeof|f?puts|f?printf|free")
 # Calls on a text that give it back.
 SAME_TEXT = {
     "c_str", "str", "data", "toStdString", "toStdWString", "toUtf8", "toLocal8Bit", "toLatin1", "constData",
@@ -74,7 +92,7 @@ SAME_TEXT = {
 # Calls that put all they are given into one text.
 JOINING = {"StrCat", "concat"}
 # The sign for how a number is written, as in `"%" PRIu64 " bytes"`.
-NUMBER_SIGN = re.compile(r"(?:PRI|SCN)\w+")
+NUMBER_SIGN = re.compile(r"(?:PRI|SCN)\w+|KERN_[A-Z]+")
 STRINGS = re.compile(r'(?:u8|[uUL])?"((?:[^"\\]|\\.)*)"')
 ESCAPE = re.compile(r"\\.")
 ONLY_STRINGS = re.compile(r'(?:\s*(?:u8|[uUL])?"(?:[^"\\]|\\.)*")+\s*(?://.*|/\*.*\*/\s*)?')
@@ -91,6 +109,9 @@ TOLD_BY_CODE = {
 
 NAMES = {"identifier", "field_identifier"}
 VALUES = {"identifier", "qualified_identifier"}
+# The files that others bring in. What is `static` or a macro in any other file is known there alone.
+HEADERS = (".h", ".hpp", ".hh", ".hxx", ".h++", ".ipp", ".tpp", ".inl", ".cppm", ".ixx")
+UNKNOWN_HOME = "?"
 DECLARED = NAMES | {"qualified_identifier", "structured_binding_declarator"}
 TEMPLATE_PART = re.compile(r"<[^<>]*>")
 DOTTED = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
@@ -98,6 +119,11 @@ LONG = 400
 IDLE = {"continue_statement", ";"}
 LISTS = {"initializer_list", "argument_list"}
 MORE_ARGUMENTS = 4
+# How long a macro may be that is looked into, and how many calls are looked at in it.
+MAX_MACRO = 4000
+MAX_CALLS = 100
+# What a function is called that says what a program does, and not what failed.
+QUIET = re.compile(r"(?i)debug|dbg|trace|verbose|info|notice")
 MAX_COUNTS = 12
 # How many nodes around a place are looked at for what it stands in.
 MAX_OUTER = 200
@@ -135,6 +161,9 @@ class Reading:
     """What is known about the file being read."""
 
     source: bytes = b""
+    # False when code was left out to read the rest.
+    whole: bool = True
+    is_header: bool = False
     # Where a macro was taken out.
     taken_out: list[int] = field(default_factory=list)
     # The namespace of each name that other files can use, and those around each node that was asked about.
@@ -161,7 +190,7 @@ class CppPack(CurlyPack):
     scope_types = frozenset({"function_definition", "lambda_expression"})
     noted_types = class_types | {
         "namespace_definition", "using_declaration", "namespace_alias_definition", "declaration", "field_declaration",
-        "assignment_expression", "for_range_loop", "parameter_declaration", "preproc_def",
+        "assignment_expression", "for_range_loop", "parameter_declaration", "preproc_def", "preproc_function_def",
     }
     finds_by = "include"
     joined_by = "::"
@@ -183,8 +212,8 @@ class CppPack(CurlyPack):
 
     def parse(self, parser: Parser, source: bytes) -> Tree:
         """The tree of the code without the macros its parser cannot read, whose nodes hold the code as it was."""
-        plain, tree = without_macros(source, parser.parse)
-        self.now = Reading(source)
+        plain, tree, whole = without_macros(source, parser.parse)
+        self.now = Reading(source, whole, self.now.is_header)
         if plain == source:
             return tree
         place = 0
@@ -199,7 +228,9 @@ class CppPack(CurlyPack):
         return tree
 
     def read(self, source: bytes, rules: Rules, extension: str = "") -> FileFacts:
+        self.now = Reading(is_header=extension in HEADERS)
         facts = super().read(source, rules, extension)
+        facts.partly_read = facts.partly_read or not self.now.whole
         for code in self.now.codes.values():
             for node, function in code.calls if not code.is_read else ():
                 if facts.has_room(node.end_byte - node.start_byte):
@@ -290,8 +321,11 @@ class CppPack(CurlyPack):
             outer, _, owner = before.rpartition("::")
             self._note_class(owner, [], ".".join(p for p in (space, dotted(outer)) if p), False)
             return owner
-        self._note_home(name, space)
+        self._note_home(name, UNKNOWN_HOME if self._is_kept_here(node) else space)
         return ""
+
+    def _is_kept_here(self, node: Node) -> bool:
+        return not self.now.is_header and any(text_of(c) == "static" for c in node.named_children[:5])
 
     def owner_name(self, owner: str, above: Above | None) -> str | None:
         if owner in OWN:
@@ -322,6 +356,9 @@ class CppPack(CurlyPack):
     def joined(self, receiver: str, name: str) -> str:
         return f"{receiver}->{name}" if receiver == "this" else super().joined(receiver, name)
 
+    def is_quiet(self, name: str) -> bool:
+        return QUIET.search(name) is not None
+
     # The namespaces, as a file can have many of them.
 
     def _space(self, above: Above | None) -> str:
@@ -346,7 +383,7 @@ class CppPack(CurlyPack):
     def _note_home(self, name: str, space: str) -> None:
         """Notes the namespace of a name. One that stands in two of them is not followed from other files."""
         if name:
-            self.now.homes[name] = space if self.now.homes.get(name, space) == space else "?"
+            self.now.homes[name] = space if self.now.homes.get(name, space) == space else UNKNOWN_HOME
 
     def _note_class(self, name: str, parents: list[str], space: str, whole: bool) -> None:
         self._note_home(name, space)
@@ -404,8 +441,10 @@ class CppPack(CurlyPack):
             name, value = text_of(node.child_by_field_name("name")), node.child_by_field_name("value")
             if value is not None and ONLY_STRINGS.fullmatch(text_of(value)[:LONG * 10]):
                 # It holds from here on, whatever function or class it is written in.
-                self._note_home(name, "")
+                self._note_home(name, "" if self.now.is_header else UNKNOWN_HOME)
                 state.facts.names.put_member("", name, node, value, above)
+        elif kind == "preproc_function_def":
+            self._note_macro(node, state)
         else:
             value = node.child_by_field_name("right")
             replaced = text_of(node.child_by_field_name("operator")) == "="
@@ -451,10 +490,10 @@ class CppPack(CurlyPack):
                 if above is not None and above.owner is not None:
                     self.member(name, given, value, state)
                 else:
-                    self._note_home(name, self._space(above))
+                    self._note_home(name, UNKNOWN_HOME if self._is_kept_here(node) else self._space(above))
                     state.name_set(name, given, value)
                 continue
-            if TEXT_CLASS.search(kind) and not fixed:
+            if (TEXT_CLASS.search(kind) and not fixed) or self._is_array(given):
                 self.now.changeable.add(name)
             if TEXT_STREAM.search(kind):
                 self.now.streams.add(name)
@@ -465,6 +504,89 @@ class CppPack(CurlyPack):
                 state.facts.names.declare(home, name)
             else:
                 self._note_name(named, given, value, home, state)
+
+    @staticmethod
+    def _is_array(given: Node) -> bool:
+        """True for `char text[100]`, in which any call it is given to can write."""
+        inner = given.child_by_field_name("declarator") if given.type == "init_declarator" else given
+        return inner is not None and inner.type == "array_declarator"
+
+    def _note_macro(self, node: Node, state: State) -> None:
+        """A macro that hands one of its parameters on as a message, such as `#define DIE(...) fatal(__VA_ARGS__)`."""
+        name, value = text_of(node.child_by_field_name("name")), node.child_by_field_name("value")
+        listed = node.child_by_field_name("parameters")
+        if value is None or listed is None or value.end_byte - value.start_byte > MAX_MACRO or self.is_quiet(name):
+            return
+        names = [text_of(c) for c in listed.named_children if c.type == "identifier"]
+        places = {one: place for place, one in enumerate(names)}
+        more = any(c.type == "..." for c in listed.children)
+        if more:
+            places["__VA_ARGS__"] = len(names)
+        arities = range(len(names), len(names) + (MORE_ARGUMENTS if more else 0) + 1)
+        links = state.facts.links
+        found: list[tuple[int, CallRule, Step]] = []
+        calls = self._calls_in(text_of(value))
+        if not calls:
+            return
+        for call in calls:
+            receiver, called = self.split(call)
+            arguments = self.arguments(call.child_by_field_name("arguments"))
+            receiver = self._told_by(receiver, called, arguments)
+            rule, leads_to = state.rules.find_call(receiver, called, arguments), None
+            if rule is None and called != name and not self._on_object(call):
+                rule, leads_to = self._passes(called, receiver, arguments, state)
+            if rule is None or not rule.listed or rule.in_catch:
+                continue
+            picked = self.pick(arguments, rule, state.rules)
+            inside = picked.named_children if picked is not None and picked.type == "concatenated_string" else [picked]
+            place = next((places[text_of(one)] for one in inside if one is not None and text_of(one) in places), None)
+            if place is not None:
+                source = " ".join(text_of(call).split())[:MAX_NAME]
+                step = Step(state.rules.path, line_of(node), name, source, leads_to, "" if leads_to else rule.goes_to)
+                found.append((place, rule, step))
+        # It is known here even when what it calls is not, as that can be found in another file.
+        self._note_home(name, "" if self.now.is_header else UNKNOWN_HOME)
+        arities = [count for count in arities if links.has_room(name)]
+        for count in arities:
+            links.functions["", name, count] += 1
+        # One that reports in two ways is not followed.
+        if len({(place, rule.goes_to) for place, rule, _ in found}) != 1:
+            return
+        place, rule, step = found[0]
+        for count in arities:
+            links.steps.setdefault(("", name, count), []).append(step)
+            links.passed_on.add(PassedOn("", name, count, place, "", rule.goes_to, rule.has_cause))
+
+    def _calls_in(self, body: str) -> list[Node]:
+        """The calls in the body of a macro, which its parser only knows as a text."""
+        plain = body.replace("\\\n", " ").replace("\\\r\n", " ").replace("##", " ")
+        tree = Parser(self._languages[next(iter(self._languages))]).parse(f"void f() {{ {plain} ; }}".encode())
+        found, stack = [], [tree.root_node]
+        while stack and len(found) < MAX_CALLS:
+            node = stack.pop()
+            if node.type == self.call_type:
+                found.append(node)
+            stack.extend(reversed(node.named_children))
+        return found
+
+    def _passes(
+        self, name: str, receiver: str, arguments: Arguments, state: State
+    ) -> tuple[CallRule | None, Key | None]:
+        """What another function does with the text that a macro hands it."""
+        known, links = state.rules.known, state.facts.links
+        meant = self.meant(state.facts, state.above, receiver, name, len(arguments.positional))
+        if meant is None or not name or len(name) > MAX_NAME:
+            return None, None
+        if known is None:
+            if (*meant[:1], name, meant[1]) not in links.calls and links.has_room(meant[0], name):
+                links.calls.add((meant[0], name, meant[1]))
+            return None, None
+        # `__VA_ARGS__` stands for one argument or more.
+        for count in range(meant[1], meant[1] + 2):
+            found = known.function(state.rules.path, meant[0], name, count)
+            if found is not None and not found.unsure:
+                return found.rule(), known.meant
+        return None, None
 
     def member(self, name: str, node: Node, value: Node | None, state: State) -> None:
         owner = self.class_around(state.above)
@@ -644,19 +766,66 @@ class CppPack(CurlyPack):
             if made is not None:
                 self._report_made(node, made, name, state)
                 return
-        if name in TO_STREAM:
-            # The stream it writes to says what it is, wherever that stands.
-            receiver = next((text_of(n) for n in arguments.positional if GIVEN_STREAM.fullmatch(text_of(n))), receiver)
-            arguments.positional = [n for n in arguments.positional if not GIVEN_STREAM.fullmatch(text_of(n))]
+        shown = self._shown(node, receiver, name)
+        receiver = self._told_by(receiver, name, arguments)
         rule = state.rules.find_call(receiver, name, arguments)
         if rule is not None:
             self.note_told(arguments, rule, state)
-            state.report(node, self._shown(node, receiver, name), rule, arguments, False)
+            if rule.names_item and rule.message:
+                # What stands before the text, such as a context, is not the item.
+                arguments.positional, rule = arguments.positional[rule.message :], replace(rule, message=0)
+            if not self._says_nothing(arguments, rule, state.rules) and not self._is_told_quietly(name, state):
+                state.report(node, shown, rule, arguments, bool(SYSTEM_ERROR.search(arguments.source)))
+            return
+        if name in WRITES_TEXT and arguments.positional:
+            self._note_written(node, arguments.positional[0], state)
             return
         if not self._on_object(node):
             state.follow_call(node, receiver, name, arguments)
             if receiver != "std" and name not in state.rules.wrappers:
                 self._note_given(node, arguments, state)
+
+    def _says_nothing(self, arguments: Arguments, rule: CallRule, rules: Rules) -> bool:
+        """True for a format such as `"%02x "`, which writes a value and no word about it."""
+        if rule.goes_to != CONSOLE:
+            # A log is written to on purpose.
+            return False
+        picked = self.pick(arguments, rule, rules)
+        if picked is None or picked.type != "string_literal" or picked.end_byte - picked.start_byte > MAX_NAME:
+            return False
+        message = Message()
+        self.add_string(picked, message)
+        return "%" in message.literal and not WORD.search(CONVERSION.sub("", message.literal))
+
+    @staticmethod
+    def _is_told_quietly(name: str, state: State) -> bool:
+        """True for `errmsg("...")` inside `ereport(NOTICE, ...)`."""
+        if name not in ("errmsg", "errmsg_internal") or state.above is None:
+            return False
+        around = (text_of(n)[:40] for n in islice(state.above.nodes(), 8) if n.type == "call_expression")
+        return any(NOTICE.match(one) for one in around)
+
+    @staticmethod
+    def _told_by(receiver: str, name: str, arguments: Arguments) -> str:
+        """What is given to a call and says what it is: the stream it writes to, wherever that stands, or its level."""
+        if name in TO_STREAM:
+            given = [n for n in arguments.positional if GIVEN_STREAM.fullmatch(text_of(n))]
+            arguments.positional = [n for n in arguments.positional if n not in given]
+            return text_of(given[0]) if given else receiver
+        if name in TO_LEVEL:
+            for place, one in enumerate(arguments.positional[:2]):
+                if level := LEVEL_GIVEN.match(text_of(one)):
+                    if one.type != "concatenated_string":
+                        arguments.positional = arguments.positional[place + 1 :]
+                    return level[0]
+        return receiver
+
+    def _note_written(self, node: Node, given: Node, state: State) -> None:
+        """`snprintf(text, sizeof text, "Order %d", id)` gives the variable that text."""
+        if given.type == "pointer_expression":
+            given = given.child_by_field_name("argument") or given
+        if given.type == "identifier":
+            state.facts.names.put(text_of(given), node, node, state.above)
 
     @staticmethod
     def _say_failed(given: list[Node]) -> bool:
@@ -675,10 +844,18 @@ class CppPack(CurlyPack):
         message = Message()
         self.add_string(picked, message)
         behind = [n for n in arguments.positional if n.start_byte > picked.start_byte]
-        return behind[0] if len(behind) == 1 and ONLY_A_PLACE.fullmatch(message.literal) else picked
+        if len(behind) == 1 and ONLY_A_PLACE.fullmatch(message.literal) and not IS_VALUE.search(text_of(behind[0])):
+            return behind[0]
+        if len(behind) > 1 and "%s" in message.literal and not WORD.search(CONVERSION.sub("", message.literal)):
+            # `fprintf(stderr, "%s: %s\n", program, message)`
+            told = (n for n in behind if self.holds_text(n, rules) or IS_MESSAGE.search(text_of(n)[:MAX_NAME]))
+            return next(told, picked)
+        return picked
 
     def _note_given(self, node: Node, arguments: Arguments, state: State) -> None:
         """A function can put another text in a variable it is given."""
+        if READS_TEXT.fullmatch(self.split(node)[1]):
+            return
         above = state.above or Above(node, None)
         inside = Above(node, state.above, 0, above.owner, above.scope, above.home)
         for given in arguments.positional:

@@ -37,7 +37,7 @@ PACKAGE_NAMES = {"build", "contrib", "dist", "env", "vendor"}
 # Code this version has no pack for. Named in the report, never passed over.
 UNCHECKED = {
     ".vue": "Vue", ".kt": "Kotlin", ".go": "Go",
-    ".rb": "Ruby", ".rs": "Rust", ".swift": "Swift", ".c": "C", ".h": "C",
+    ".rb": "Ruby", ".rs": "Rust", ".swift": "Swift",
     ".scala": "Scala", ".pl": "Perl", ".ps1": "PowerShell",
     ".dart": "Dart", ".lua": "Lua", ".groovy": "Groovy",
     ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".clj": "Clojure", ".fs": "F#", ".vb": "Visual Basic",
@@ -48,7 +48,7 @@ UNCHECKED = {
 UNKNOWN = "unknown"
 # C and C++ share this extension. In a file of its own, these words say that it is C++.
 HEADER = ".h"
-CPP = "C++"
+C, CPP, OBJECTIVE_C = "C", "C++", "Objective-C"
 IN_CPP = re.compile(
     rb"^[ \t]*(?:class\s+\w+[^;()]{0,300}\{|namespace\b[^;{]{0,200}\{|template\s*<|(?:public|private|protected)\s*:"
     rb"|using\s+(?:namespace\b|\w+\s*=|[\w:]+;))"
@@ -244,12 +244,16 @@ def language_of(file: Path, links: bool = True) -> str | None:
     return INTERPRETERS.get(program.rstrip("0123456789."), UNKNOWN)
 
 
-def _in_cpp(file: Path, beside_cpp: bool, links: bool) -> bool:
-    """Whether a header is C++ and not C, which its name does not tell."""
+def _header_language(file: Path, beside: dict[Path, set[str]], links: bool) -> str:
+    """What a header is written in, which its name does not tell. `beside` holds the languages in each folder."""
     source = read_file(str(file), MAX_BYTES, links=links)
     if IN_OBJECTIVE_C.search(source):
-        return False
-    return beside_cpp or IN_CPP.search(source) is not None
+        return OBJECTIVE_C
+    if IN_CPP.search(source):
+        return CPP
+    near = next((beside[folder] for folder in file.parents if folder in beside), {C})
+    # One that both of them use has to be C.
+    return C if C in near else CPP
 
 
 def scan_source(
@@ -695,6 +699,7 @@ def scan(
     before = files_at(top.parent if root.is_file() else top, changed_since, until) if changed_since else {}
     work: list[Job] = []
     headers: list[tuple[int, Path, str, bool]] = []
+    beside: dict[Path, set[str]] = {}
     exclude = [pattern for pattern in exclude or [] if pattern]
     used: set[str] = set()
 
@@ -730,6 +735,11 @@ def scan(
         if file.suffix.lower() == HEADER:
             headers.append((len(work), file, shown, drupal))
             return
+        if language in (C, CPP):
+            for folder in file.parents:
+                beside.setdefault(folder, set()).add(language)
+                if folder == top:
+                    break
         sort(file, shown, drupal, language, len(work))
 
     def sort(file: Path, shown: str, drupal: bool, language: str | None, place: int) -> None:
@@ -742,12 +752,11 @@ def scan(
             result.skip(language, shown)
 
     def take_headers() -> None:
-        """Headers are C++ where there is C++ beside them, which is only known once all files are listed."""
-        beside = CPP in result.left_out or any(job[3] == CPP for job in work)
+        """What a header is depends on the files beside it, which are only known once all of them are listed."""
         # From the last one to the first, so that each place is still the one it was.
         for place, file, shown, drupal in reversed(headers):
             try:
-                language = CPP if _in_cpp(file, beside, file == top) else UNCHECKED[HEADER]
+                language = _header_language(file, beside, file == top)
             except OSError as error:
                 result.name(result.problems, f"{shown}: could not be read ({error.strerror})")
                 continue

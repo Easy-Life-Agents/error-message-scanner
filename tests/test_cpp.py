@@ -298,25 +298,28 @@ def test_a_file_that_is_read_in_part_says_so():
 # A header is C or C++.
 
 
-@pytest.mark.parametrize("files, read, unread", [
-    ({"a.h": "void f();\n"}, 0, {"C": 1}),
-    ({"a.h": "/* Saves\n   using the disk. */\nvoid f();\n"}, 0, {"C": 1}),
-    ({"a.h": "void f();\n", "b.c": "int a;\n"}, 0, {"C": 2}),
-    ({"a.h": "void f();\n", "b.cpp": "int a;\n"}, 2, {}),
-    ({"a.h": "namespace a {\nvoid f();\n}\n"}, 1, {}),
-    ({"a.h": "#include <string>\nvoid f(std::string a);\n"}, 1, {}),
-    ({"a.h": "#import <Foundation/Foundation.h>\n", "b.cpp": "int a;\n"}, 1, {"C": 1}),
+@pytest.mark.parametrize("files, found, unread", [
+    ({"a.h": "void f();\n"}, {"C": 1}, {}),
+    ({"a.h": "/* Saves\n   using the disk. */\nvoid f();\n"}, {"C": 1}, {}),
+    ({"a.h": "void f();\n", "b.c": "int a;\n"}, {"C": 2}, {}),
+    ({"a.h": "void f();\n", "b.cpp": "int a;\n"}, {"C++": 2}, {}),
+    ({"a.h": "void f();\n", "b.c": "int a;\n", "c.cpp": "int b;\n"}, {"C": 2, "C++": 1}, {}),
+    ({"a/a.h": "void f();\n", "a/b.cpp": "int a;\n", "c/c.c": "int b;\n"}, {"C": 1, "C++": 2}, {}),
+    ({"include/a.h": "void f();\n", "src/b.cpp": "int a;\n"}, {"C++": 2}, {}),
+    ({"a.h": "namespace a {\nvoid f();\n}\n", "b.c": "int a;\n"}, {"C": 1, "C++": 1}, {}),
+    ({"a.h": "#include <string>\nvoid f(std::string a);\n"}, {"C++": 1}, {}),
+    ({"a.h": "#import <Foundation/Foundation.h>\n", "b.cpp": "int a;\n"}, {"C++": 1}, {"Objective-C": 1}),
 ])
-def test_a_header(tmp_path, files, read, unread):
+def test_a_header(tmp_path, files, found, unread):
     result = project(tmp_path, files)
-    assert sum(result.languages.values()) == read and result.unchecked == unread
+    assert dict(result.languages) == found and result.unchecked == unread
 
 
 def test_a_header_named_by_itself(tmp_path):
     (tmp_path / "a.h").write_text('class A { void f() { throw SaveError("Order failed"); } };\n')
     assert [one.text for one in scan(tmp_path / "a.h", all_messages=True).messages] == ["Order failed"]
     (tmp_path / "b.h").write_text("void f(void);\n")
-    assert list(scan(tmp_path / "b.h").unchecked) == ["C"]
+    assert list(scan(tmp_path / "b.h").languages) == ["C"]
 
 
 def test_headers_are_left_out_with_their_language(tmp_path):

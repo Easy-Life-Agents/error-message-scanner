@@ -34,7 +34,8 @@ LEFT_OUT = {
 KEEP_IN_LOG = "Write the text of the error in the log, so that it is not lost."
 EXAMPLE = "Could not save invoice 412: the database is locked. Try again in a minute."
 SIGNS = {"Python": "# {}", "Shell": "# {}", "PHP": "// {}", "JavaScript": "// {}", "TypeScript": "// {}",
-         "Java": "// {}", "C#": "// {}", "C++": "// {}", "Twig": "{{# {} #}}"}
+         "Java": "// {}", "C#": "// {}", "C++": "// {}", "C": "/* {} */",
+         "Twig": "{{# {} #}}"}
 # What a catch looks like that gives the error a name.
 NAMED = {"PHP": ("$e", "catch (\\Exception $e)"), "Java": ("e", "catch (Exception e)"),
          "C#": ("e", "catch (Exception e)"), "C++": ("e", "catch (const std::exception& e)")}
@@ -133,6 +134,18 @@ CODE_NOT_READ = (
     "Check the error code after this line, and write in the log what failed and why, with `.message()` of the code.\n"
     f"{on_purpose('C++')}",
 )
+
+
+def result_not_read(name: str, gives_code: bool) -> tuple[str, str]:
+    """About a call in C whose result says whether it worked."""
+    why = "`strerror()` of that result" if gives_code else "`strerror(errno)`"
+    return (
+        f"`{name}` says only in its result that it failed, and nothing looks at that result. If it fails, nobody is "
+        "told.",
+        f"Check the result, and write what failed and why, with {why}.\n{on_purpose('C')}",
+    )
+
+
 MISSING_TEMPLATE = (
     "If this template is missing, that part of the page is left out and nobody is told.",
     f"Take out `ignore missing`, so that a missing template is noticed.\n{on_purpose('Twig')}",

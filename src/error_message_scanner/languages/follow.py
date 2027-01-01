@@ -795,6 +795,8 @@ class Follower:
         function, owner = self.names.functions.get(home, (None, None))
         if function is None or owner is None or name not in function.positions or not held.report.listed:
             return
+        if self.pack.is_quiet(function.name):
+            return
         report = held.report
         step = Step(
             self.rules.path, report.line, function.name, " ".join(report.source[:MAX_TEXT].split())[:MAX_NAME],

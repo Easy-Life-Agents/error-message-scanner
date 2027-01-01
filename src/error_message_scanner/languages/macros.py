@@ -6,6 +6,7 @@ Spaces take their place, so that everything else stays where it is.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 
 from tree_sitter import Node, Tree
@@ -49,6 +50,14 @@ FOR_C = re.compile(
 LINE = re.compile(
     rb"^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]*)[ \t]*(\([^()\n\"]{0,300}\))?[ \t]*;?[ \t]*(?://[^\n]*)?\r?$", re.MULTILINE
 )
+# Words for a compiler, such as `__unused`, and a loop that is a macro, such as `TAILQ_FOREACH(item, list, next)`.
+FOR_COMPILER = re.compile(
+    rb"\b__(?!attribute|extension|typeof|builtin|asm|inline|func|int\d|[us]\d|[lb]e\d|volatile|const|signed|restrict|VA)"
+    rb"[a-z]\w*(?=\s+[\w*])"
+)
+CALLED = re.compile(rb"^[ \t]*+(\w++)(?=[ \t]*+\()", re.MULTILINE)
+LOOP = re.compile(rb"for_?each|FOR_?EACH")
+DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)\b", re.MULTILINE)
 # What can stand on the line before one that is no part of an expression.
 BEFORE = (b";", b"{", b"}", b":", b">", b"*/")
 
@@ -107,6 +116,11 @@ def _prepared(source: bytes) -> bytes:
         for found in sign.finditer(source):
             start, end = found.span(2) if word else found.span()
             made[start:end] = word.ljust(end - start)
+    for found in FOR_COMPILER.finditer(source):
+        _blank(made, *found.span())
+    for found in CALLED.finditer(source):
+        if LOOP.search(found[1]):
+            made[found.start(1) : found.end(1)] = b"while".ljust(len(found[1]))
     for found in FOR_C.finditer(source):
         _blank(made, *found.span())
     for found in ASKS.finditer(source):
@@ -152,11 +166,49 @@ def _without(source: bytes, faults: list[Node], starts: list[int]) -> bytes:
     return bytes(made)
 
 
-def without_macros(source: bytes, parse: Callable[[bytes], Tree]) -> tuple[bytes, Tree]:
-    """The code as its parser reads the most of it, of the same length, and its tree."""
+def _one_way(source: bytes, faults: list[Node], starts: list[int]) -> tuple[bytes, bool]:
+    """The code with only the first part of each `#if` that cuts a statement or a block in two.
+
+    No parser reads the half of one. Also tells whether code was left out.
+    """
+    made, lost = bytearray(source), False
+    rows = sorted({node.start_point[0] for node in faults} | {node.end_point[0] for node in faults})
+    begun: list[list[tuple[int, int]]] = []
+    for found in DIRECTIVE.finditer(source):
+        row = bisect_right(starts, found.start()) - 1
+        end = row
+        while end + 1 < len(starts) and CONTINUED.search(source[starts[end] : starts[end + 1] - 1]):
+            end += 1
+        place = starts[row], starts[end + 1] if end + 1 < len(starts) else len(source)
+        if found[1].startswith(b"if"):
+            begun.append([place])
+            continue
+        if not begun:
+            continue
+        begun[-1].append(place)
+        if found[1] != b"endif":
+            continue
+        places = begun.pop()
+        first = bisect_right(starts, places[0][0]) - 1
+        at = bisect_left(rows, first)
+        part = source[places[0][1] : places[1][0]]
+        if part.count(b"{") == part.count(b"}"):
+            whole = part.count(b"(") == part.count(b")") and part.rstrip().endswith((b";", b"}", b"*/", b":", b","))
+            if at == len(rows) or rows[at] > row + 1 or whole or not part.strip():
+                continue
+        for start, stop in (places[0], places[-1]):
+            _blank(made, start, stop)
+        if len(places) > 2:
+            lost = lost or bool(source[places[1][1] : places[-1][0]].strip())
+            _blank(made, places[1][0], places[-1][0])
+    return bytes(made), lost
+
+
+def without_macros(source: bytes, parse: Callable[[bytes], Tree]) -> tuple[bytes, Tree, bool]:
+    """The code as its parser reads the most of it, of the same length, its tree, and whether all of it is there."""
     tree = parse(source)
     if not tree.root_node.has_error:
-        return source, tree
+        return source, tree, True
     starts = [0, *(found.end() for found in re.finditer(rb"\n", source))]
     plain, faults = source, _faults(tree)
     made = _prepared(source)
@@ -173,4 +225,8 @@ def without_macros(source: bytes, parse: Callable[[bytes], Tree]) -> tuple[bytes
         if _how_bad(left) >= _how_bad(faults):
             break
         plain, tree, faults = made, tried, left
-    return plain, tree
+    if faults:
+        made, lost = _one_way(plain, faults, starts)
+        if made != plain and _how_bad(_faults(tried := parse(made))) < _how_bad(faults):
+            return made, tried, not lost
+    return plain, tree, True

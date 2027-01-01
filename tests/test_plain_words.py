@@ -77,7 +77,7 @@ def test_what_a_baseline_holds_back_is_not_called_no_problems(tmp_path, capsys):
 
 @pytest.mark.parametrize("arguments, said", [
     ([], "Say which folder or file to scan"), (["a", "--limit", "x"], "--limit: 'x' is not a whole number"),
-    (["a", "--language", "cobol"], "--language: cobol is not read yet, choose from C#"),
+    (["a", "--language", "cobol"], "--language: cobol is not read yet, choose from C, C#"),
 ])
 def test_a_wrong_command_is_explained_in_a_sentence(capsys, arguments, said):
     with pytest.raises(SystemExit) as ended:
@@ -118,6 +118,7 @@ def test_a_comment_as_the_report_writes_it_is_accepted():
         "Java": ("a.java", "class A { void f() { try { g(); } catch (Exception e) { COMMENT\n} } }\n"),
         "C#": ("a.cs", "class A { void F() { try { G(); } catch (Exception e) { COMMENT\n} } }\n"),
         "C++": ("a.cpp", "void f() { try { g(); } catch (const std::exception& e) { COMMENT\n} }\n"),
+        "C": ("a.c", "void f(void) { chdir(path); COMMENT\n}\n"),
         "Twig": ("a.twig", "{% include 'a.twig' ignore missing %} COMMENT\n"),
     }
     assert set(code) == set(SIGNS) and set(SIGNS) <= {pack.name for pack in PACKS}

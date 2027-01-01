@@ -177,3 +177,10 @@ def test_a_comment_cannot_write_a_line_of_the_report(tmp_path, capsys):
 def test_comments_made_to_keep_it_busy_are_quick():
     for odd in ("<", "<a ", "{@link ", "<pre>", "*", "/", "```", "<summary>", " @", "&", "A", "\n", "- ", "'''"):
         assert len(what_it_says("/** " + odd * 300_000, ("f",))) <= MOST_KEPT + 4
+
+
+def test_a_function_in_c(tmp_path, capsys):
+    code = "/**\n * @brief Sends the money.\n */\nint\npay(int id)\n{\n  die(\"The order was not paid\");\n}\n"
+    put(tmp_path, {"a.c": code})
+    found = told(capsys, tmp_path)
+    assert [(one["kind"], one["name"], one["text"]) for one in found] == [("function", "pay", "Sends the money.")]

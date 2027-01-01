@@ -34,6 +34,7 @@ open for discussion.
 | Java | SLF4J, Log4j, `java.util.logging`, Spring, Android `Log` and `Toast` |
 | C# | `ILogger`, Serilog, NLog, log4net, ASP.NET results, `ModelState`, `MessageBox`, `[Required(ErrorMessage = …)]` |
 | C++ | `std::cerr`, `spdlog`, glog and Abseil `LOG(ERROR)`, Qt, Boost, `fprintf(stderr, …)`, `MessageBox`, a `std::error_code` nobody reads |
+| C | `fprintf(stderr, …)`, `perror`, `err` and `warn`, `syslog`, GLib, Linux `pr_err` and `dev_err`, errors of Python, Lua, PHP and PostgreSQL extensions, results nobody reads, `exit(1)` with no message |
 | Twig | Translated text, error boxes, `ignore missing`, JavaScript in a `<script>` |
 | HTML | Error boxes and scripts, also in pages with Jinja or Django marks |
 | Svelte | Scripts, functions in the markup, error boxes, `{:catch}` blocks |
@@ -59,10 +60,17 @@ In C#, a `catch` that returns `false` in a method called `TryX`, and an empty on
 are left alone, as both are the usual way to say so. Razor pages (`.cshtml` and `.razor`) are not read, and texts kept in
 a `.resx` file are listed as not judged.
 
-In C++, a `.h` file is read when there is C++ beside it or in it, and is taken for C otherwise. What a macro stands for is
-only known to a compiler. Those that get in the way of reading a file are passed over, and a file where that is not
+C has no exceptions. There the scanner looks for a call such as `write`, `rename` or `chdir` whose result nobody reads, and
+for `exit(1)` with no message after a test that says nothing itself. `(void)write(…)` is the usual way to say that it is
+meant, and is left alone, and so are calls that only tidy up, such as `close`. A macro that hands its text to one of these
+calls, such as `#define DIE(...) fatal(__VA_ARGS__)`, is followed like a function.
+
+A `.h` file is C++ when there is C++ in it, or when all the code beside it is C++. It is C otherwise.
+
+In C and C++, what a macro stands for is only known to a compiler. Those that get in the way of reading a file are passed over, and a file where that is not
 enough is named as read only in part: what it does find there is still worth reading. In big projects with many macros
-that is a fifth to a half of the files. A `catch` with such a macro in it is never called silent. C is not read yet.
+that is a tenth to a half of the files. Where an `#if` cuts a statement in two, only its first part is read. A `catch` with
+such a macro in it is never called silent.
 
 A few correct lines are newer than the parsers, such as `export type * from './a'` in TypeScript. A file with one is
 still read and is named as read only in part. `--allow-partial` accepts it.
@@ -73,7 +81,6 @@ The list stays open, and languages are added one at a time. These come next, in 
 
 | Language | Why it is not simply like the others |
 |---|---|
-| C | No exceptions: `perror`, `errno`, and results that are left unread |
 | Objective-C | `NSError` and `@catch` |
 | Go | An error is a value, which can be left unread with `_` |
 | Kotlin | Exceptions as in Java, and `runCatching` |
