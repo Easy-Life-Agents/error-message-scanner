@@ -39,6 +39,7 @@ open for discussion.
 | C | `fprintf(stderr, …)`, `perror`, `err` and `warn`, `syslog`, GLib, Linux `pr_err` and `dev_err`, errors of Python, Lua, PHP and PostgreSQL extensions, results nobody reads, `exit(1)` with no message |
 | Objective-C | `NSError` and `NSException`, `NSLog`, CocoaLumberjack, `os_log_error`, `NSAssert`, alerts, `error:nil`, errors a block is given and never looks at |
 | Go | `errors.New`, `fmt.Errorf`, `log`, `slog`, logrus, zap, zerolog, klog, gRPC and `http.Error`, Gin and Echo answers, `panic`, an error left unread with `_`, `recover()` alone |
+| Rust | `Err`, `anyhow`, `eyre` and `bail!`, `#[error("…")]` of thiserror, `Display` of an error, `log`, `tracing`, `slog`, `panic!`, `map_err`, Axum and Actix answers, `let _ =`, `.ok()`, `unwrap_or_default()` |
 | Twig | Translated text, error boxes, `ignore missing`, JavaScript in a `<script>` |
 | HTML | Error boxes and scripts, also in pages with Jinja or Django marks |
 | Svelte | Scripts, functions in the markup, error boxes, `{:catch}` blocks |
@@ -50,7 +51,7 @@ site.
 
 Code in any other language is counted and named at the end, never passed over:
 
-    Not checked: 135 Rust files. This scanner does not read Rust yet.
+    Not checked: 135 Swift files. This scanner does not read Swift yet.
 
 A Twig template catches no errors, so the scanner looks at the error text in it: translated text that says something
 failed, and the text of boxes with `role="alert"` or a class such as `messages--error`. Text a template only prints,
@@ -85,6 +86,16 @@ so only `cause: nil` loses it. Texts are followed through the modules around the
 `include`. Besides `.rb` the scanner reads `.rake`, `.gemspec`, `.ru` and files such as `Rakefile`. Templates (`.erb`,
 `.haml` and `.slim`) are not read, and `t('orders.failed')` holds the name of a text and not the text, so it is listed
 as not judged.
+
+In Rust, an arm `Err(_) => {}`, a `let Ok(…) = … else` and a closure such as `unwrap_or_else(|_| …)` count as a catch.
+`map_err(|_| OrderError::Gone)` loses the first error, and is named. So are `let _ = fs::write(…)`, `….ok();` and
+`unwrap_or_default()`, for functions of Rust itself and of the same file that are known to give back a `Result`.
+Left alone are `text.parse::<u32>()` and other calls whose error is the answer, an arm for one known error such as
+`Err(StoreError::Missing) => {}`, and all test code. `unwrap()` is left alone too, because it prints the error and its place.
+Clippy's `unwrap_used` finds those. `expect("…")` is only named when its text says nothing. Macros such as `bail!` and
+`tracing::error!` are read as calls, also inside `tokio::select!`. Other macros are passed over, and so is code that
+only a macro writes. Texts are followed through `use`, `mod` and `pub use`. A text that a function gives back is not
+looked up in `Err(text())`.
 
 C has no exceptions. There the scanner looks for a call such as `write`, `rename` or `chdir` whose result nobody reads, and
 for `exit(1)` with no message after a test that says nothing itself. `(void)write(…)` is the usual way to say that it is
@@ -122,10 +133,10 @@ The list stays open, and languages are added one at a time. These come next, in 
 
 | Language | Why it is not simply like the others |
 |---|---|
-| Rust | An error is a value, as in Go, with `?` and `unwrap()` |
 | Swift | `try?` turns an error into nothing |
+| PowerShell | Most errors do not stop a script, and `-ErrorAction SilentlyContinue` hides them |
 
-After those comes PowerShell. A language you need sooner is worth an
+A language you need sooner is worth an
 [issue](https://github.com/Easy-Life-Agents/error-message-scanner/issues), and
 [CONTRIBUTING.md](CONTRIBUTING.md#add-a-language) says how to add one.
 

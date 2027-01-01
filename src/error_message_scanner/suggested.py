@@ -79,6 +79,9 @@ TEXTS = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"|`[^`]*`")
 PLAIN = {
     "PHP": re.compile(r"(?<![\w$:>])\$[a-zA-Z_]\w*(?!\w|\s*(?:->|\?->|\[|::|\())"),
     "Ruby": re.compile(r"(?<![\w$.?@:])[a-z_]\w*(?![\w?!]|\s*(?:&?\.|\[|\(|:(?!:)))"),
+    "Rust": re.compile(
+        r"(?<![\w.:&'])(?!(?:let|mut|ref|match|as)\b)[a-z_]\w*(?!\w|\s*(?:\.|\[|\(|::|!(?!=)))"
+    ),
     "": re.compile(r"(?<![\w$.?])[a-z_$][\w$]*(?![\w$]|\s*(?:\.|\?\.|\[|\())"),
 }
 # A text of three words or more inside a value.
@@ -94,13 +97,15 @@ ABSENT = (
     r"(?:null|none|undefined|false|''|\"\")\s*===?\s*{name}(?![\w$])",
     # As Ruby asks it.
     r"(?<![\w$@.]){name}(?:&?\.(?:nil|blank|empty)\?|\s*==\s*nil\b)",
+    # And Rust.
+    r"(?<![\w.]){name}\.is_(?:none|empty)\(\)",
 )
 CAUGHT = re.compile(r"\$?(e|ex|exc|err|error|exception|throwable|t)", re.IGNORECASE)
 ITS_TEXT = {
     "PHP": "->getMessage()", "Twig": "", "Java": ".getMessage()", "Kotlin": ".message", "C#": ".Message",
     "C++": ".what()", "C": "",
     "Objective-C": ".description", "Go": "",
-    "Python": "", "Shell": "", "Ruby": ".message",
+    "Python": "", "Shell": "", "Ruby": ".message", "Rust": "",
 }
 
 # Words that give a reason and do not say what it is about.

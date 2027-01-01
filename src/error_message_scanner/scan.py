@@ -37,7 +37,7 @@ PACKAGE_NAMES = {"build", "contrib", "dist", "env", "vendor"}
 # Code this version has no pack for. Named in the report, never passed over.
 UNCHECKED = {
     ".go": "Go",
-    ".erb": "ERB", ".haml": "Haml", ".slim": "Slim", ".rs": "Rust", ".swift": "Swift",
+    ".erb": "ERB", ".haml": "Haml", ".slim": "Slim", ".swift": "Swift",
     ".scala": "Scala", ".pl": "Perl", ".ps1": "PowerShell",
     ".dart": "Dart", ".lua": "Lua", ".groovy": "Groovy",
     ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".clj": "Clojure", ".fs": "F#", ".vb": "Visual Basic",

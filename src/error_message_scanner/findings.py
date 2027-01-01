@@ -32,8 +32,9 @@ ALSO_GENERIC = {"C#": {"ApplicationException", "SystemException", "InvalidOperat
                 "C++": {"exception", "runtime_error", "logic_error"},
                 "Objective-C": {"NSError", "NSException"},
                 "Ruby": {"StandardError", "ArgumentError"},
+                "Rust": {"panic!"},
                 "Go": {"error"}}
-TO_ERRORS = {"C": "`stderr`", "Go": "`os.Stderr`"}
+TO_ERRORS = {"C": "`stderr`", "Go": "`os.Stderr`", "Rust": "`eprintln!`"}
 NAMES_ERRORS = {"JavaScript", "TypeScript", "Java", "Kotlin", "Twig", "HTML", "Svelte", "Vue"}
 
 

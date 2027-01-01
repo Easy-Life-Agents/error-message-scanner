@@ -53,7 +53,7 @@ PLAIN = {
     "expression_statement", "lexical_declaration", "variable_declaration", "local_variable_declaration",
     "export_statement", "with_statement", "synchronized_statement", "local_declaration_statement",
     "global_statement", "using_statement", "lock_statement", "assignment", "assignment_expression",
-    "var_declaration", "const_declaration", "var_spec_list",
+    "var_declaration", "const_declaration", "let_declaration", "var_spec_list",
 }
 TRIES = {"try_statement", "try_with_resources_statement", "try_expression", "begin"}
 # What can have a `rescue` in Ruby.
@@ -64,11 +64,11 @@ IFS = {"if_statement", "if_expression", "if", "unless", "elsif"}
 BEGUN = TRIES | {"do_statement"}
 SWITCHES = {
     "switch_body", "switch_block", "expression_switch_statement", "type_switch_statement", "select_statement",
-    "when_expression", "case",
+    "when_expression", "case", "match_block",
 }
 # A case that ends by itself, without a word for it.
 CASES = {"switch_rule", "expression_case", "type_case", "default_case", "communication_case", "when_entry", "when",
-         "else"}
+         "else", "match_arm"}
 # What stands before a name that belongs to the class the code is in.
 # Among how many of its first parts the name of such a class is looked for.
 FIRST_WORDS = 12
@@ -79,14 +79,15 @@ OWN = {"self", "cls", "this", "$this", "static"}
 WAITED = {"await", "await_expression"}
 LOOPS = {
     "for_statement", "while_statement", "do_statement", "for_in_statement", "enhanced_for_statement",
-    "foreach_statement", "for_range_loop", "while", "until", "for", "while_modifier", "until_modifier",
+    "foreach_statement", "for_range_loop", "for_expression", "while_expression", "loop_expression",
+    "while", "until", "for", "while_modifier", "until_modifier",
     "do_block",
 }
 LEAVES = {
     "return_statement", "raise_statement", "throw_statement", "throw_expression", "exit_statement", "return_expression",
     "return",
 }
-JUMPS = {"break_statement", "continue_statement", "break", "next"}
+JUMPS = {"break_statement", "continue_statement", "break", "next", "break_expression", "continue_expression"}
 ENDS_CASE = LEAVES | JUMPS
 # Blocks inside each other that are looked into for the last statement.
 MAX_BLOCKS = 20
@@ -236,6 +237,12 @@ def name_node(owner: Node) -> Node | None:
         # It stands near the start. A list of all the methods would be made again for each of them.
         first = (owner.child(place) for place in range(min(owner.child_count, FIRST_WORDS)))
         return next((c for c in first if c is not None and c.type == "identifier"), None)
+    if owner.type == "impl_item":
+        # `impl<T> Shop<T>` in Rust.
+        kind = owner.child_by_field_name("type")
+        while kind is not None and kind.type in ("generic_type", "scoped_type_identifier"):
+            kind = kind.child_by_field_name("type") or kind.child_by_field_name("name")
+        return kind
     name = owner.child_by_field_name("name")
     # `class Shop::Order` in Ruby.
     return name.child_by_field_name("name") if name is not None and name.type == "scope_resolution" else name
@@ -596,6 +603,8 @@ class Follower:
                 aside = (test, other)
                 parts = [c for c in self._parts(node) if c not in aside and c.type not in self.pack.comment_types]
                 branches += parts[:1]
+                if other is not None and other.type == "else_clause":
+                    other = next(iter(other.named_children[-1:]), other)
                 if other is not None and other.type == "if_expression":
                     waiting.append(other)
                 elif other is not None:

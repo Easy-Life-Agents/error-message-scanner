@@ -638,6 +638,8 @@ def module_path(path: str) -> str:
     """The path that names a file: without its extension, and that of the folder for an `index` or `__init__`."""
     short = without_extension(path)
     folder, _, last = short.rpartition("/")
+    if path.endswith(".rs") and last in ("mod", "lib", "main"):
+        return folder
     return folder if last in ("index", "__init__") else short
 
 

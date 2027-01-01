@@ -107,6 +107,12 @@ WORDS_OF = {
         "nil true false def class module self super and or not alias undef defined? include extend prepend private "
         "protected public attr_reader attr_writer attr_accessor lambda proc loop require require_relative",
     ),
+    "Rust": (
+        "if else match for while loop in break continue return yield await",
+        "true false let mut ref const static fn async move unsafe extern pub crate self Self super mod use as where "
+        "impl trait struct enum union type dyn box macro_rules bool char str i8 i16 i32 i64 i128 isize u8 u16 u32 u64 "
+        "usize f32 f64",
+    ),
     "JavaScript": SCRIPT,
     "TypeScript": (
         SCRIPT[0],
@@ -165,6 +171,12 @@ CODE = {
     "C": CURLY,
     "Objective-C": CURLY,
     "Go": CURLY,
+    "Rust": _tokens(
+        SLASHES,
+        r"""(?P<text>\bb?r(?P<marks>\#{0,10})".*?(?:"(?P=marks)|\Z)|"(?:[^"\\]|\\.)*+"?"""
+        r"""|'(?:[^'\\\n]|\\[^\n][^'\n]{0,10})')""",
+        r"(?P<variable>'[a-z_]\w*)", NUMBER, r"(?P<name>[^\W\d]\w*)(?P<call>(?=!?\())?",
+    ),
     "JavaScript": CURLY,
     "TypeScript": CURLY,
 }

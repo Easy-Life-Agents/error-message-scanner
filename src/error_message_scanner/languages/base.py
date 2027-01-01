@@ -42,7 +42,7 @@ MAX_STEPS = 60
 MAX_TESTS = 3
 MAX_TEST = 300
 ELSE = "else_clause"
-DECORATOR, DECORATED = "decorator", {"decorated_definition", "template_declaration"}
+DECORATORS, DECORATED = {"decorator", "attribute_item"}, {"decorated_definition", "template_declaration"}
 # Lines of remarks that are read as one comment.
 MAX_REMARKS = 60
 ELSE_IF = frozenset({"else_if_clause", "elif_clause"})
@@ -67,6 +67,7 @@ NAMED_LEVELS = {
     "Fatal": "critical", "Error": "error", "Warning": "warning", "Warn": "warning",
     "FatalFormat": "critical", "ErrorFormat": "error", "WarnFormat": "warning",
     "TraceError": "error", "TraceWarning": "warning",
+    "error!": "error", "warn!": "warning", "critical!": "critical", "fatal!": "critical", "crit!": "critical",
     "severe": "error", "e": "error", "w": "warning", "wtf": "critical",
 }
 GIVEN_LEVEL = re.compile(
@@ -181,7 +182,7 @@ def _above(node: Node, comments: list[Node], ends: dict[int, int]) -> tuple[str,
     """The comment that ends right above a function or a class, and its first line. Lines of remarks are one comment."""
     # What decorates it stands between the two.
     first = node.parent if node.parent is not None and node.parent.type in DECORATED else node
-    while first.prev_named_sibling is not None and first.prev_named_sibling.type == DECORATOR:
+    while first.prev_named_sibling is not None and first.prev_named_sibling.type in DECORATORS:
         first = first.prev_named_sibling
     row = first.start_point[0]
     place = ends.get(row - 1)

@@ -130,6 +130,8 @@ def test_json_and_a_baseline_have_no_color(tmp_path, capsys):
 @pytest.mark.parametrize("language, code, styles", [
     ("Python", "raise ValueError('a # b')  # why", ["control", "type", "text", "comment"]),
     ("Python", "f('it''s', 12)", ["function", "text", "text", "number"]),
+    ("Rust", "bail!(\"a // b\", 5); // why", ["function", "text", "number", "comment"]),
+    ("Rust", "return Err(Oops::Gone)", ["control", "type", "type", "type"]),
     ("Ruby", "raise Oops, \"#{id} # b\" # why", ["control", "type", "text", "comment"]),
     ("Ruby", "load_it(@name, :all, nil) unless done?",
      ["function", "variable", "variable", "keyword", "control", "variable"]),

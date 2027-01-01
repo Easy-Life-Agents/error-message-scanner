@@ -15,6 +15,7 @@ from .objective_c import ObjectiveCPack
 from .php import PhpPack
 from .python import PythonPack
 from .ruby import RubyPack
+from .rust import RustPack
 from .shell import ShellPack
 from .svelte import SveltePack
 from .twig import TwigPack
@@ -23,7 +24,8 @@ from .vue import VuePack
 
 PACKS: tuple[LanguagePack, ...] = (
     PythonPack(), PhpPack(), JavaScriptPack(), TypeScriptPack(), JavaPack(), CSharpPack(), CppPack(), CPack(),
-    ObjectiveCPack(), GoPack(), KotlinPack(), RubyPack(), TwigPack(), HtmlPack(), SveltePack(), VuePack(), ShellPack(),
+    ObjectiveCPack(), GoPack(), KotlinPack(), RubyPack(), RustPack(), TwigPack(), HtmlPack(), SveltePack(), VuePack(),
+    ShellPack(),
 )
 
 BY_EXTENSION = {extension: pack for pack in PACKS for extension in pack.extensions}

@@ -177,7 +177,7 @@ def test_plain_code_with_no_framework_is_enough(tmp_path, name, code):
 def test_unsupported_languages_are_named(tmp_path, capsys):
     (tmp_path / "a.py").write_text("x = 1\n")
     for number in range(7):
-        (tmp_path / f"{number}.rs").write_text("x")
+        (tmp_path / f"{number}.scala").write_text("x")
     (tmp_path / "A.swift").write_text("x")
     (tmp_path / "odd").write_text("#!/opt/bin/strange\n")
     (tmp_path / "tool").write_text("#!/usr/bin/env -S bash -e\n")
@@ -188,11 +188,11 @@ def test_unsupported_languages_are_named(tmp_path, capsys):
     assert [(entry["name"], entry["files"]) for entry in shown["languages"]] == [("Python", 1), ("Shell", 1)]
     found = {entry["name"]: entry for entry in shown["languages_not_supported"]}
     assert {name: entry["files"] for name, entry in found.items()} == {
-        "Rust": 7, "Swift": 1, "unknown": 1,
+        "Scala": 7, "Swift": 1, "unknown": 1,
     }
-    assert len(found["Rust"]["examples"]) == 5
+    assert len(found["Scala"]["examples"]) == 5
     _, text = run(capsys, tmp_path)
-    assert "Not checked: 7 Rust files. This scanner does not read Rust yet." in text
+    assert "Not checked: 7 Scala files. This scanner does not read Scala yet." in text
     assert "Not checked: 1 Swift file. This scanner does not read Swift yet." in text
 
 
@@ -203,11 +203,11 @@ def test_scripts_with_no_extension_are_read(tmp_path):
 
 
 def test_only_unsupported_code_is_not_a_clean_scan(tmp_path, capsys):
-    (tmp_path / "a.rs").write_text("x")
+    (tmp_path / "a.scala").write_text("x")
     assert run(capsys, tmp_path)[0] == 2
     assert run(capsys, tmp_path, "--fail-on", "never")[0] == 2
-    assert run(capsys, tmp_path / "a.rs")[0] == 2
-    (tmp_path / "a.rs").unlink()
+    assert run(capsys, tmp_path / "a.scala")[0] == 2
+    (tmp_path / "a.scala").unlink()
     assert run(capsys, tmp_path)[0] == 0
 
 

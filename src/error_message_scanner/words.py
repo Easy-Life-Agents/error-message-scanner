@@ -35,11 +35,12 @@ KEEP_IN_LOG = "Write the text of the error in the log, so that it is not lost."
 EXAMPLE = "Could not save invoice 412: the database is locked. Try again in a minute."
 SIGNS = {"Python": "# {}", "Shell": "# {}", "PHP": "// {}", "JavaScript": "// {}", "TypeScript": "// {}",
          "Java": "// {}", "C#": "// {}", "C++": "// {}", "C": "/* {} */",
-         "Objective-C": "// {}", "Go": "// {}", "Kotlin": "// {}", "Ruby": "# {}",
+         "Objective-C": "// {}", "Go": "// {}", "Kotlin": "// {}", "Ruby": "# {}", "Rust": "// {}",
          "Twig": "{{# {} #}}"}
 # What a catch looks like that gives the error a name.
 NAMED = {"PHP": ("$e", "catch (\\Exception $e)"), "Java": ("e", "catch (Exception e)"),
          "Kotlin": ("e", "catch (e: Exception)"), "Ruby": ("error", "rescue => error"),
+         "Rust": ("e", "Err(e)"),
          "C#": ("e", "catch (Exception e)"), "C++": ("e", "catch (const std::exception& e)"),
          "Objective-C": ("exception", "@catch (NSException *exception)")}
 NAME = re.compile(r"\$?[^\W\d]\w{0,39}")
@@ -95,6 +96,8 @@ def lost_cause(language: str, caught: str, source: str) -> tuple[str, str]:
         "`std::throw_with_nested(...)`, which keeps the first error as well.",
         "Objective-C": f"{first}Put `{name}.reason` in the text of the new one, or write `@throw;`, which raises the "
         "same error again.",
+        "Rust": f"{first}Then put it in the new one, for example with `{{{name}}}` in its text, or hand "
+        "the first one on with `.context(\"...\")` or `#[source]`.",
         "Go": f"Put the first error in the new one, for example: fmt.Errorf(\"...: %w\", {name})",
     }.get(
         language,
@@ -176,6 +179,22 @@ REASON_LEFT_OUT = (
     "This takes the value and leaves out why there is none. If it fails, nobody is told.",
     "Put `.onFailure { ... }` before it and write in the log what failed.\n"
     f"{on_purpose('Kotlin')}",
+)
+ERROR_THROWN_AWAY = (
+    "This call says why it failed, and here that is thrown away. If it fails, nobody is told.",
+    "Hand the error on with `?`, or look at it with `if let Err(e) = ...` and write in the log what failed.\n"
+    f"{on_purpose('Rust')}",
+)
+ERROR_REPLACED = (
+    "When this call fails, another value takes the place of the result, and why it failed is thrown away. Nobody is "
+    "told.",
+    "Hand the error on with `?`, or use `.unwrap_or_else(|e| ...)` and write in the log what failed before giving the "
+    f"other value.\n{on_purpose('Rust')}",
+)
+ERROR_LEFT_OUT = (
+    "This only says what to do when the call goes well. If it fails, the code goes on and nobody is told.",
+    "Use `match` with an arm for `Err(e)`, and write in the log what failed or hand it on.\n"
+    f"{on_purpose('Rust')}",
 )
 LEFT_IN_ENSURE = (
     "A `return` in `ensure` throws away any error that was on its way. If the code above it fails, nobody is told.",

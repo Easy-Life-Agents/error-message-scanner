@@ -222,3 +222,13 @@ def test_a_method_in_ruby(tmp_path, capsys):
     assert [(one["kind"], one["name"], one["text"]) for one in found] == [
         ("class", "Shop", "Sells things."), ("function", "pay", "Sends the money."),
     ]
+
+
+def test_a_function_in_rust(tmp_path, capsys):
+    code = "/// Sells things.\nimpl Shop {\n    /// Sends the money.\n    #[inline]\n    pub fn pay(&self) {\n" \
+           "        bail!(\"The order was not paid\");\n    }\n}\n"
+    put(tmp_path, {"shop.rs": code})
+    found = told(capsys, tmp_path)
+    assert [(one["kind"], one["name"], one["text"]) for one in found] == [
+        ("class", "Shop", "Sells things."), ("function", "pay", "Sends the money."),
+    ]
