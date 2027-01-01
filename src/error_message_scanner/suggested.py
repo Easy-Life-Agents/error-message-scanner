@@ -95,7 +95,7 @@ ABSENT = (
 CAUGHT = re.compile(r"\$?(e|ex|exc|err|error|exception|throwable|t)", re.IGNORECASE)
 ITS_TEXT = {
     "PHP": "->getMessage()", "Twig": "", "Java": ".getMessage()", "C#": ".Message", "C++": ".what()", "C": "",
-    "Objective-C": ".description",
+    "Objective-C": ".description", "Go": "",
     "Python": "", "Shell": "",
 }
 

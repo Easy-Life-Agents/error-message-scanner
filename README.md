@@ -36,6 +36,7 @@ open for discussion.
 | C++ | `std::cerr`, `spdlog`, glog and Abseil `LOG(ERROR)`, Qt, Boost, `fprintf(stderr, …)`, `MessageBox`, a `std::error_code` nobody reads |
 | C | `fprintf(stderr, …)`, `perror`, `err` and `warn`, `syslog`, GLib, Linux `pr_err` and `dev_err`, errors of Python, Lua, PHP and PostgreSQL extensions, results nobody reads, `exit(1)` with no message |
 | Objective-C | `NSError` and `NSException`, `NSLog`, CocoaLumberjack, `os_log_error`, `NSAssert`, alerts, `error:nil`, errors a block is given and never looks at |
+| Go | `errors.New`, `fmt.Errorf`, `log`, `slog`, logrus, zap, zerolog, klog, gRPC and `http.Error`, Gin and Echo answers, `panic`, an error left unread with `_`, `recover()` alone |
 | Twig | Translated text, error boxes, `ignore missing`, JavaScript in a `<script>` |
 | HTML | Error boxes and scripts, also in pages with Jinja or Django marks |
 | Svelte | Scripts, functions in the markup, error boxes, `{:catch}` blocks |
@@ -73,6 +74,13 @@ only tidy up, such as `removeItemAtPath:error:`, and `(void)[…]` says that it 
 only the lines that speak of an error are judged. An error whose details are put together in several steps is listed as not
 judged. Objective-C++ (`.mm`) is not read, and a `.m` file of MATLAB is counted as MATLAB.
 
+In Go an error is a value. The scanner looks at the block after `if err != nil`: it is silent when the error is neither
+handed on, nor written anywhere, nor looked at later. It also looks for an error that `_` throws away while the rest of the
+answer is used, and for a call whose error nobody takes. `_ = save()` says that this is meant, and is left alone.
+`if _, err := os.Stat(path); err != nil` only asks a question, and so does a function such as `isOrder` that answers
+`false`. An error kept under a name, such as `var ErrGone = errors.New("…")`, is listed and not judged: the code that
+gives it back says what it is about. Files marked `Code generated … DO NOT EDIT.` are listed and not judged either.
+
 A `.h` file is C++ when there is C++ in it, or when all the code beside it is C++. It is Objective-C when there is
 Objective-C in it, and C otherwise.
 
@@ -81,7 +89,8 @@ enough is named as read only in part: what it does find there is still worth rea
 that is a tenth to a half of the files. Where an `#if` cuts a statement in two, only its first part is read. A `catch` with
 such a macro in it is never called silent.
 
-A few correct lines are newer than the parsers, such as `export type * from './a'` in TypeScript. A file with one is
+A few correct lines are newer than the parsers, such as `export type * from './a'` in TypeScript and
+`new("text")` in Go. A file with one is
 still read and is named as read only in part. `--allow-partial` accepts it.
 
 ### Next
@@ -90,10 +99,10 @@ The list stays open, and languages are added one at a time. These come next, in 
 
 | Language | Why it is not simply like the others |
 |---|---|
-| Go | An error is a value, which can be left unread with `_` |
 | Kotlin | Exceptions as in Java, and `runCatching` |
+| Vue | Scripts and a template in one file, as in Svelte |
 
-After those come Vue, Ruby, Rust, Swift and PowerShell. A language you need sooner is worth an
+After those come Ruby, Rust, Swift and PowerShell. A language you need sooner is worth an
 [issue](https://github.com/Easy-Life-Agents/error-message-scanner/issues), and
 [CONTRIBUTING.md](CONTRIBUTING.md#add-a-language) says how to add one.
 

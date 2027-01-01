@@ -90,6 +90,11 @@ WORDS_OF = {
         "super interface implementation protocol property synthesize dynamic selector end import autoreleasepool "
         "synchronized nonatomic atomic strong weak copy assign retain readonly readwrite nullable nonnull",
     ),
+    "Go": (
+        "if else for range switch case default break continue return goto fallthrough select defer go",
+        "nil true false iota var const type struct interface func map chan package import error string bool byte rune "
+        "any int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 uintptr float32 float64 complex64 complex128",
+    ),
     "JavaScript": SCRIPT,
     "TypeScript": (
         SCRIPT[0],
@@ -141,6 +146,7 @@ CODE = {
     "C++": CURLY,
     "C": CURLY,
     "Objective-C": CURLY,
+    "Go": CURLY,
     "JavaScript": CURLY,
     "TypeScript": CURLY,
 }

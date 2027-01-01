@@ -177,8 +177,9 @@ class Known:
 
     `finds_by` says how a file names another: by its `path` with dots, as a
     `module` where a single word is a library, by the `namespace` or the
-    `package` written in it, or by those it says are in `using`. In C++ that is `include`, as only
-    there a function or a constant can stand in a namespace without a class. `above` is the folder that was scanned.
+    `package` written in it, by the `folder` it is in, or by those it says are in
+    `using`. In C++ that is `include`, as only there a function or a constant can
+    stand in a namespace without a class. `above` is the folder that was scanned.
     """
 
     def __init__(self, finds_by: str = "path", above: str = "") -> None:
@@ -212,6 +213,9 @@ class Known:
         for owner, name, _ in links.functions:
             if not owner:
                 self._functions.add(name, links.module_of(name), path)
+            elif self.finds_by == "folder":
+                # A method can stand in another file than its type.
+                self._functions.add(f"{owner}.{name}", links.module, path)
         for owner, name in links.texts:
             if not owner:
                 self._constants.add(name, links.module_of(name), path)
@@ -260,6 +264,8 @@ class Known:
             return path, name
         if self.finds_by in SIGNS:
             return self._in_namespace(table, name, path)
+        if self.finds_by == "folder":
+            return self._in_folder(table, name, path)
         if "." in name:
             head, _, name = name.rpartition(".")
             module = self._module(head, path)
@@ -267,6 +273,23 @@ class Known:
             module, original = self._imports(path).get(name, ("", ""))
             name = original if original != "default" else name
         return self._handed_on(table, name, module, path) if module else None
+
+    def _in_folder(self, table: Table, name: str, path: str) -> tuple[str, str] | None:
+        """The same where all files of a folder know each other, and others are brought in by the end of their path."""
+        links = self._files.get(path)
+        if links is None:
+            return None
+        head, _, last = name.rpartition(".")
+        if head not in links.imports:
+            return self._one(table.within(links.module, name), last)
+        words = links.imports[head][0].split("/")
+        self._spend(len(words))
+        # A library is brought in by its whole path, as in `log`.
+        for start in range(1, len(words)):
+            found = table.within("/".join(words[start:]), last)
+            if found:
+                return self._one(found, last)
+        return None
 
     def _in_namespace(self, table: Table, name: str, path: str) -> tuple[str, str] | None:
         """The same where a file says its namespace, and the others in it need not be named."""
@@ -457,6 +480,10 @@ class Known:
         elif not owner:
             home = self._find(self._functions, name, path)
             found = (home[0], "", home[1]) if home is not None else None
+        elif self.finds_by == "folder":
+            home = self._find(self._functions, f"{owner}.{name}", path)
+            outside = owner in self._imports(path)
+            found = (home[0], "" if outside else owner, name) if home is not None else None
         else:
             for home, parent in self._parents(owner.removesuffix(OR_OUTSIDE), path):
                 if (parent, name, arity) in self._files[home].functions:
@@ -523,6 +550,8 @@ class Known:
         """A function or a constant that stands in no class: `owner` is then a module or a namespace."""
         if self.finds_by == "include":
             return self._find(table, name if owner.endswith(OR_OUTSIDE) else f"{owner}.{name}", path)
+        if self.finds_by == "folder":
+            return self._find(table, f"{owner}.{name}", path)
         module = self._module(owner, path)
         return self._handed_on(table, name, module, path) if module else None
 

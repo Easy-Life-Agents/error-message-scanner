@@ -360,6 +360,36 @@
   "sha256": "9fa8b1221d2651a51cf42e1551c0804e9f48707da70f41f3195910c599b5522b"
  },
  {
+  "package": "tree-sitter-go",
+  "system": "linux-x86_64-glibc",
+  "url": "https://files.pythonhosted.org/packages/86/fb/b30d63a08044115d8b8bd196c6c2ab4325fb8db5757249a4ef0563966e2e/tree_sitter_go-0.25.0-cp310-abi3-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+  "sha256": "04b3b3cb4aff18e74e28d49b716c6f24cb71ddfdd66768987e26e4d0fa812f74"
+ },
+ {
+  "package": "tree-sitter-go",
+  "system": "linux-aarch64-glibc",
+  "url": "https://files.pythonhosted.org/packages/26/21/d3d88a30ad007419b2c97b3baeeef7431407faf9f686195b6f1cad0aedf9/tree_sitter_go-0.25.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl",
+  "sha256": "148255aca2f54b90d48c48a9dbb4c7faad6cad310a980b2c5a5a9822057ed145"
+ },
+ {
+  "package": "tree-sitter-go",
+  "system": "linux-x86_64-musl",
+  "url": "https://files.pythonhosted.org/packages/01/e2/ee5e09f63504fc286539535d374d2eaa0e7d489b80f8f744bb3962aff22a/tree_sitter_go-0.25.0-cp310-abi3-musllinux_1_2_x86_64.whl",
+  "sha256": "5608e089d2a29fa8d2b327abeb2ad1cdb8e223c440a6b0ceab0d3fa80bdeebae"
+ },
+ {
+  "package": "tree-sitter-go",
+  "system": "macos-x86_64",
+  "url": "https://files.pythonhosted.org/packages/ca/aa/0984707acc2b9bb461fe4a41e7e0fc5b2b1e245c32820f0c83b3c602957c/tree_sitter_go-0.25.0-cp310-abi3-macosx_10_9_x86_64.whl",
+  "sha256": "b852993063a3429a443e7bd0aa376dd7dd329d595819fabf56ac4cf9d7257b54"
+ },
+ {
+  "package": "tree-sitter-go",
+  "system": "macos-aarch64",
+  "url": "https://files.pythonhosted.org/packages/32/16/dd4cb124b35e99239ab3624225da07d4cb8da4d8564ed81d03fcb3a6ba9f/tree_sitter_go-0.25.0-cp310-abi3-macosx_11_0_arm64.whl",
+  "sha256": "503b81a2b4c31e302869a1de3a352ad0912ccab3df9ac9950197b0a9ceeabd8f"
+ },
+ {
   "package": "tree-sitter-typescript",
   "system": "linux-x86_64-glibc",
   "url": "https://files.pythonhosted.org/packages/49/d1/a71c36da6e2b8a4ed5e2970819b86ef13ba77ac40d9e333cb17df6a2c5db/tree_sitter_typescript-0.23.2-cp39-abi3-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl",

@@ -194,3 +194,11 @@ def test_a_method_in_objective_c(tmp_path, capsys):
     assert [(one["kind"], one["name"], one["text"]) for one in found] == [
         ("function", "pay:to:", "Sends the money."),
     ]
+
+
+def test_a_function_in_go(tmp_path, capsys):
+    code = "package shop\n\n// Pay sends the money.\nfunc (s *Shop) Pay(id int) {\n" \
+           '\tlog.Fatal("The order was not paid")\n}\n'
+    put(tmp_path, {"shop.go": code})
+    found = told(capsys, tmp_path)
+    assert [(one["kind"], one["name"], one["text"]) for one in found] == [("function", "Pay", "Pay sends the money.")]

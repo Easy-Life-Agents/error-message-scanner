@@ -44,20 +44,25 @@ CODE_NAME = re.compile(r"(?i)(status|code|id|errno|type|kind|key|name|field|path
 BLOCKS = {
     "block", "statement_block", "compound_statement", "program", "module", "colon_block", "constructor_body",
     "switch_case", "switch_default", "switch_section", "switch_block_statement_group", "case_statement",
-    "default_statement", "compilation_unit", "translation_unit",
+    "default_statement", "compilation_unit", "translation_unit", "statement_list", "source_file",
 }
-PLAIN_BLOCKS = {"block", "statement_block", "compound_statement"}
+PLAIN_BLOCKS = {"block", "statement_block", "compound_statement", "statement_list"}
 # What stands between an assignment and its block when the assignment is always made.
 PLAIN = {
     "expression_statement", "lexical_declaration", "variable_declaration", "local_variable_declaration",
     "export_statement", "with_statement", "synchronized_statement", "local_declaration_statement",
     "global_statement", "using_statement", "lock_statement", "assignment", "assignment_expression",
+    "var_declaration", "const_declaration", "var_spec_list",
 }
 TRIES = {"try_statement", "try_with_resources_statement"}
 CATCHES = {"except_clause", "except_group_clause", "catch_clause"}
 # The first thing done in one of these is always done.
 BEGUN = TRIES | {"do_statement"}
-SWITCHES = {"switch_body", "switch_block"}
+SWITCHES = {
+    "switch_body", "switch_block", "expression_switch_statement", "type_switch_statement", "select_statement",
+}
+# A case that ends by itself, without a word for it.
+CASES = {"switch_rule", "expression_case", "type_case", "default_case", "communication_case"}
 # What stands before a name that belongs to the class the code is in.
 # Among how many of its first parts the name of such a class is looked for.
 FIRST_WORDS = 12
@@ -504,7 +509,7 @@ class Follower:
             condition = meets.child_by_field_name("condition")
             if condition not in (side, other):
                 return True
-        if meets.type in SWITCHES and side != other and (side.type == "switch_rule" or self._ends(side, ENDS_CASE)):
+        if meets.type in SWITCHES and side != other and (side.type in CASES or self._ends(side, ENDS_CASE)):
             return True
         if meets.type in TRIES:
             return False

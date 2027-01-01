@@ -30,7 +30,9 @@ MAX_SHOWN = 2000
 # The plainest errors of a language beside those that others have as well.
 ALSO_GENERIC = {"C#": {"ApplicationException", "SystemException", "InvalidOperationException"},
                 "C++": {"exception", "runtime_error", "logic_error"},
-                "Objective-C": {"NSError", "NSException"}}
+                "Objective-C": {"NSError", "NSException"},
+                "Go": {"error"}}
+TO_ERRORS = {"C": "`stderr`", "Go": "`os.Stderr`"}
 NAMES_ERRORS = {"JavaScript", "TypeScript", "Java", "Twig", "HTML", "Svelte"}
 
 
@@ -148,10 +150,10 @@ def _judge(
     if report.message is None and report.call.startswith("exit "):
         finding = add(
             "no-message", "medium", *where,
-            f"The {'program' if language == 'C' else 'script'} stops here with code {report.call[5:]} and says "
+            f"The {'script' if language == 'Shell' else 'program'} stops here with code {report.call[5:]} and says "
             "nothing. Whoever runs it cannot see why.",
             suggestion="Before this line, write what was wrong and what to do next to the error output "
-            f"({'`stderr`' if language == 'C' else '`>&2`'}).",
+            f"({TO_ERRORS.get(language, '`>&2`')}).",
             goes_to=report.goes_to, score=0,
         )
         return finding, None if finding else ACCEPTED, 0, []

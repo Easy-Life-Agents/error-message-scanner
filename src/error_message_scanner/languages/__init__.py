@@ -6,6 +6,7 @@ from .base import LanguagePack
 from .c import CPack
 from .cpp import CppPack
 from .csharp import CSharpPack
+from .go import GoPack
 from .html import HtmlPack
 from .java import JavaPack
 from .javascript import JavaScriptPack
@@ -19,7 +20,7 @@ from .typescript import TypeScriptPack
 
 PACKS: tuple[LanguagePack, ...] = (
     PythonPack(), PhpPack(), JavaScriptPack(), TypeScriptPack(), JavaPack(), CSharpPack(), CppPack(), CPack(),
-    ObjectiveCPack(), TwigPack(), HtmlPack(), SveltePack(), ShellPack(),
+    ObjectiveCPack(), GoPack(), TwigPack(), HtmlPack(), SveltePack(), ShellPack(),
 )
 
 BY_EXTENSION = {extension: pack for pack in PACKS for extension in pack.extensions}

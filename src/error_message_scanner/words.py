@@ -35,7 +35,7 @@ KEEP_IN_LOG = "Write the text of the error in the log, so that it is not lost."
 EXAMPLE = "Could not save invoice 412: the database is locked. Try again in a minute."
 SIGNS = {"Python": "# {}", "Shell": "# {}", "PHP": "// {}", "JavaScript": "// {}", "TypeScript": "// {}",
          "Java": "// {}", "C#": "// {}", "C++": "// {}", "C": "/* {} */",
-         "Objective-C": "// {}",
+         "Objective-C": "// {}", "Go": "// {}",
          "Twig": "{{# {} #}}"}
 # What a catch looks like that gives the error a name.
 NAMED = {"PHP": ("$e", "catch (\\Exception $e)"), "Java": ("e", "catch (Exception e)"),
@@ -92,6 +92,7 @@ def lost_cause(language: str, caught: str, source: str) -> tuple[str, str]:
         "`std::throw_with_nested(...)`, which keeps the first error as well.",
         "Objective-C": f"{first}Put `{name}.reason` in the text of the new one, or write `@throw;`, which raises the "
         "same error again.",
+        "Go": f"Put the first error in the new one, for example: fmt.Errorf(\"...: %w\", {name})",
     }.get(
         language,
         f"{first}Then give it to the new one as its cause, for example: new Error(message, {{ cause: {name} }})",
@@ -148,6 +149,24 @@ def result_not_read(name: str, gives_code: bool) -> tuple[str, str]:
         "told.",
         f"Check the result, and write what failed and why, with {why}.\n{on_purpose('C')}",
     )
+
+
+ERROR_GIVEN_NO_NAME = (
+    "This call also says why it failed, and the `_` throws that away. If it fails, the code goes on with an empty "
+    "value and nobody is told.",
+    "Give the error a name, test it with `if err != nil`, and hand it on or write in the log what failed.\n"
+    f"{on_purpose('Go')}",
+)
+ERROR_OF_CALL_NOT_READ = (
+    "This call gives back an error when it fails, and nothing looks at it. If it fails, nobody is told.",
+    "Test it with `if err := ...; err != nil`, and hand it on or write in the log what failed.\n"
+    f"{on_purpose('Go')}",
+)
+PANIC_STOPPED = (
+    "This stops a panic, and nothing looks at what it was about. If the program breaks here, nobody is told.",
+    "Keep what `recover()` gives back, and write it in the log with the place it came from (`debug.Stack()`).\n"
+    f"{on_purpose('Go')}",
+)
 
 
 ASK_FOR_ERROR = (
