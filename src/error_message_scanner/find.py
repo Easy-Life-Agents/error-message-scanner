@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import heapq
 import json
 import os
 import re
 import time
 from bisect import bisect_left, bisect_right
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -337,11 +338,11 @@ def _add_comments(answer: Answer, until: float | None) -> None:
         lines[one.folder][one.about.path].add(one.about.line)
         for call in _asked(one):
             lines[call.folder][call.path].add(call.line)
-    told: dict[tuple[str, str], list[Told]] = {}
+    told: dict[tuple[str, str], dict[int, dict[str, Told]]] = {}
     for folder, result in zip(answer.folders, answer.results, strict=True):
         wanted = {path: frozenset(some) for path, some in lines[folder].items()}
         for file in comments(result.jobs, wanted, until):
-            told[folder, file.path] = file.told
+            told[folder, file.path] = _nearest(file.told, wanted[file.path])
             if file.problem:
                 problem = f"The comments about these places could not be read in {file.problem}"
                 if problem not in answer.problems:
@@ -362,18 +363,32 @@ def _add_comments(answer: Answer, until: float | None) -> None:
         one.comments = list(dict.fromkeys(own.get(comment, comment) for step in steps for comment in step))
 
 
+def _nearest(told: list[Told], lines: frozenset[int]) -> dict[int, dict[str, Told]]:
+    """The smallest class and the smallest function around each of these lines, of those that have a comment."""
+    found: dict[int, dict[str, Told]] = defaultdict(dict)
+    for kind in ("class", "function"):
+        rest = deque(sorted(enumerate(one for one in told if one.kind == kind), key=lambda one: one[1].first))
+        # The smallest stands first, and of two that are as large the last one.
+        begun: list[tuple[int, int, Told]] = []
+        for line in sorted(lines):
+            while rest and rest[0][1].first <= line:
+                number, one = rest.popleft()
+                heapq.heappush(begun, (one.last - one.first, -number, one))
+            while begun and begun[0][2].last < line:
+                heapq.heappop(begun)
+            if begun:
+                found[line][kind] = begun[0][2]
+    return found
+
+
 def _comments_at(
-    told: dict[tuple[str, str], list[Told]], folder: str, path: str, line: int, calls_it: bool
+    nearest: dict[tuple[str, str], dict[int, dict[str, Told]]], folder: str, path: str, line: int, calls_it: bool
 ) -> list[Comment]:
     """Those of the nearest class and the nearest function around a line that have a comment, the class first."""
-    nearest: dict[str, Told] = {}
-    for one in told.get((folder, path), []):
-        before = nearest.get(one.kind)
-        if one.first <= line <= one.last and (before is None or one.last - one.first <= before.last - before.first):
-            nearest[one.kind] = one
+    around = nearest.get((folder, path), {}).get(line, {})
     return [
-        Comment(kind, nearest[kind].name, nearest[kind].text, folder, path, nearest[kind].line, calls_it)
-        for kind in ("class", "function") if kind in nearest
+        Comment(kind, around[kind].name, around[kind].text, folder, path, around[kind].line, calls_it)
+        for kind in ("class", "function") if kind in around
     ]
 
 

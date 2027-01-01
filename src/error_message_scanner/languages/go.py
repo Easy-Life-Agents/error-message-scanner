@@ -86,7 +86,9 @@ NOT_NIL = re.compile(r"[\w.]+\s*!=\s*nil\b")
 # A text that says something, in quotes.
 SAYS = re.compile(r"[\"`][^\"`\n]*[^\W\d_]{2,} [^\"`\n]*[^\W\d_]{2,}")
 # The line that every program writing Go puts at the top of what it writes.
-WRITTEN_BY_PROGRAM = re.compile(rb"^// Code generated .* DO NOT EDIT\.\r?$", re.MULTILINE)
+WRITTEN_BY_PROGRAM = re.compile(rb"// Code generated .* DO NOT EDIT\.\r?")
+# The comments before the first code. Anywhere else, such as in a text, that line means nothing.
+HEAD = re.compile(rb"\s*+(?:(//[^\n]*+)|/\*.*?\*/)", re.DOTALL)
 MAX_HEAD = 20_000
 NO_FAILURE = {"", "nil", "0", "true"}
 # How much of the code after a test is looked through for its error.
@@ -94,6 +96,16 @@ MAX_AFTER = 4000
 MAX_TEST = 500
 MAX_PENDING = 20_000
 MAX_TOLD = 20
+
+
+def _is_written(source: bytes) -> bool:
+    """True when a comment above all code says that a program wrote this."""
+    place = 0
+    while head := HEAD.match(source, place, MAX_HEAD):
+        if head[1] and WRITTEN_BY_PROGRAM.fullmatch(head[1]) and source[: head.start(1)][-1:] in (b"", b"\n"):
+            return True
+        place = head.end()
+    return False
 
 
 class GoPack(CurlyPack):
@@ -138,13 +150,14 @@ class GoPack(CurlyPack):
         self._gives, self._unread = {}, []
         self._reads_text = set()
         self._is_test = rules.path.endswith("_test.go")
-        self._is_written = WRITTEN_BY_PROGRAM.search(source, 0, MAX_HEAD) is not None
+        self._is_written = _is_written(source)
         folder = PurePosixPath(rules.path).parent.as_posix()
         self._folder = "" if folder == "." else folder
         return super().read(source, rules, extension)
 
     def finish(self, facts: FileFacts) -> None:
         facts.links.module = self._folder
+        facts.by_program = self._is_written
         if self._is_written:
             # Nobody can change it here. What it says is listed, so that it can be found.
             facts.handlers, facts.suppressions, self._unread = [], [], []

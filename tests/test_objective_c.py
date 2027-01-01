@@ -253,3 +253,8 @@ def test_an_error_read_in_one_method_is_not_read_in_another():
     reads = '- (void)other { NSError *e; [api a:1 error:&e]; if (e) { NSLog(@"Could not write %@: %@", path, e); } }'
     assert rules(gives, reads) == ["suppressed-error"]
     assert rules(gives + " [api run:^{ [self show:e]; }];", reads) == []
+
+
+def test_a_catch_inside_a_macro_is_not_lost_without_a_word():
+    found = read("RUN_IT( @try { [a b]; } @catch (id e) { } )")
+    assert found.findings or found.partly_read

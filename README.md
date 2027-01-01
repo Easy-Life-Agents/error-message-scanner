@@ -116,7 +116,8 @@ handed on, nor written anywhere, nor looked at later. It also looks for an error
 answer is used, and for a call whose error nobody takes. `_ = save()` says that this is meant, and is left alone.
 `if _, err := os.Stat(path); err != nil` only asks a question, and so does a function such as `isOrder` that answers
 `false`. An error kept under a name, such as `var ErrGone = errors.New("…")`, is listed and not judged: the code that
-gives it back says what it is about. Files marked `Code generated … DO NOT EDIT.` are listed and not judged either.
+gives it back says what it is about. The messages of a file with `// Code generated … DO NOT EDIT.` above its code are
+listed and not judged either, and the report says how many such files there are.
 
 A `.h` file is C++ when there is C++ in it, or when all the code beside it is C++. It is Objective-C when there is
 Objective-C in it, and C otherwise.
@@ -477,6 +478,7 @@ something failed, `trigger_error`, and the messages of validation constraints.
 | `catches`, `messages_not_judged` | How many places catch an error, and how many messages could not be judged. |
 | `not_checked` | The number of files in each language that is not read. |
 | `partly_read`, `problems` | Files that were read in part or not at all, and why. |
+| `written_by_program` | Files that say a program wrote them. Their messages are listed and not judged. |
 | `folders_left_out`, `links_not_followed` | What was passed over. |
 | `changed_since`, `files_not_changed` | The commit given with `--changed-since` or `null`, and how many files were left out because they did not change. |
 | `more_rounds` | `true` when `--rounds` stopped the search for messages in other files before its end. |
@@ -512,7 +514,7 @@ An entry in `messages` has the same keys where they apply, and also:
 ### The JSON of a search
 
 With `--find` or `--find-at` the object has these keys. The others that it has are those of a scan, and each path in
-`partly_read`, `folders_left_out` and `links_not_followed` comes with its `folder`.
+`partly_read`, `written_by_program`, `folders_left_out` and `links_not_followed` comes with its `folder`.
 
 | Key | Holds |
 |---|---|

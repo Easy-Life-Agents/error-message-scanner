@@ -1,11 +1,15 @@
 """What a search tells of the comments in the code."""
 
 import json
+import re
+import time
 
 import pytest
 
 from error_message_scanner.cli import main
 from error_message_scanner.comments import MOST_KEPT, what_it_says
+from error_message_scanner.find import _nearest
+from error_message_scanner.model import Told
 
 
 def put(folder, files):
@@ -255,3 +259,40 @@ def test_every_way_to_call_a_function_is_found(tmp_path, capsys, name, code):
     (tmp_path / name).write_text(code)
     main([str(tmp_path), "--find", "Could not save"])
     assert f"{name}, line " in capsys.readouterr().out
+
+
+def test_no_line_of_a_comment_begins_with_a_command_for_a_build(tmp_path, capsys):
+    for width in range(40, 90):
+        words = "x" * width
+        (tmp_path / "a.py").write_text(
+            f'def save():\n    """Saves {words} ::error file=a.py::no ::add-mask::a."""\n'
+            '    raise ValueError("Not saved")\n'
+        )
+        main([str(tmp_path), "--find", "Not saved"])
+        assert not [line for line in capsys.readouterr().out.splitlines() if re.match(r"\s*::\w", line)], width
+
+
+def test_each_place_gets_the_comments_around_it(tmp_path, capsys):
+    one = (
+        'class C{0}:\n  """Sells the goods of shop {0}."""\n  def f(self):\n'
+        '    """Puts order {0} away."""\n    raise ValueError("Not saved")\n'
+    )
+    (tmp_path / "a.py").write_text("".join(one.format(number) for number in range(300)))
+    main([str(tmp_path), "--find", "Not saved", "--limit", "0", "--format", "json"])
+    found = json.loads(capsys.readouterr().out)["found"]
+    assert [[told["text"] for told in place["comments"]] for place in found] == [
+        [f"Sells the goods of shop {number}.", f"Puts order {number} away."] for number in range(300)
+    ]
+
+
+def test_the_comments_around_many_places_are_found_quickly():
+    def told(first, last, name):
+        return Told(first, last, "function", name, "", first)
+
+    inside = [told(1, 100_000, "outer"), *(told(n, n + 2, str(n)) for n in range(10, 90_000, 3))]
+    begun = time.process_time()
+    found = _nearest(inside, frozenset(range(1, 90_001)))
+    assert time.process_time() - begun < 4
+    assert [found[line]["function"].name for line in (5, 10, 12, 13, 90_000)] == ["outer", "10", "10", "13", "outer"]
+    # Of two that are as large, the one that comes last.
+    assert _nearest([told(1, 1, "a"), told(1, 1, "b")], frozenset({1}))[1]["function"].name == "b"

@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import re
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Container, Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import islice
 from pathlib import PurePosixPath
 
 from .rules import CallRule
 
 # Classes above each other that are looked through.
 MAX_PARENTS = 20
+# How many names of them are looked up. Those of a library are not found here.
+MAX_TRIED = 200
 # What one file may add to what is known about the whole scan, in names and in characters.
 MAX_LINKS = 20_000
 MAX_LINKED_IN_FILE = 2_000_000
@@ -475,9 +478,10 @@ class Known:
 
     def _mixed(self, name: str, path: str) -> Iterator[tuple[str, str]]:
         """The same in Ruby, where a class also gets what is in the modules it includes."""
-        waiting, seen = [(name, path)], set()
-        while waiting and len(seen) < MAX_PARENTS:
-            name, path = waiting.pop(0)
+        waiting, seen, tried = deque([(name, path)]), set(), 0
+        while waiting and len(seen) < MAX_PARENTS and tried < MAX_TRIED:
+            name, path = waiting.popleft()
+            tried += 1
             found = self._home(name, path)
             if found is None:
                 continue
@@ -487,7 +491,10 @@ class Known:
             seen.add(whole)
             parts = self._parts(found)
             yield from parts
-            waiting += [(parent, home) for home, name in parts for parent in self._files[home].classes[name] or ()]
+            self._spend(len(parts))
+            # Many files can add to one class, and each can name thousands of modules.
+            more = ((parent, home) for home, name in parts for parent in self._files[home].classes[name] or ())
+            waiting.extend(islice(more, MAX_TRIED - tried))
 
     def _around(self, name: str, path: str) -> Iterator[tuple[str, str]]:
         """The modules around a class in Ruby, whose constants it can use by their own name."""

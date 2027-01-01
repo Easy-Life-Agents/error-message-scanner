@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from error_message_scanner.linked import Known
 from error_message_scanner.scan import scan, scan_source
 
 
@@ -342,3 +343,14 @@ def test_code_that_is_made_to_be_slow(code):
     start = time.process_time()
     assert not read(code).problem
     assert time.process_time() - start < 8
+
+
+def test_a_class_that_includes_thousands_of_modules_keeps_nobody_busy(tmp_path, monkeypatch):
+    for number in range(10):
+        many = "".join(f"  include M{number}x{one}\n" for one in range(1_500))
+        (tmp_path / f"big{number}.rb").write_text(f"class Big\n{many}end\n")
+    (tmp_path / "a.rb").write_text("def a\n  raise Big\nend\n")
+    asked, real = [], Known._home
+    monkeypatch.setattr(Known, "_home", lambda self, *of: (asked.append(of), real(self, *of))[1])
+    scan(tmp_path)
+    assert 0 < len(asked) < 5_000

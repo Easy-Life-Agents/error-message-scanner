@@ -146,6 +146,11 @@ def _not_checked(result: ScanResult, paint: Paint) -> list[str]:
             "have missed something there:", paint,
         )
         lines += _some(result.partly_read)
+    if result.by_program:
+        lines += wrapped(
+            f"Not judged: {_files(len(result.by_program))} that a program wrote, as a line at the top says. To see "
+            "which, use --format json.", paint.width, "",
+        )
     lines += _left_out(result, paint.width)
     if result.links:
         lines += _labelled(
@@ -421,7 +426,7 @@ def _told(one: Found, paint: Paint) -> list[str]:
             clean(f"{comment.name}: {comment.text}", 900), paint.width - 8, break_long_words=False,
             break_on_hyphens=False,
         )
-        lines += [f"      {paint.signs['way']} {told[0]}", *(f"        {line}" for line in told[1:])]
+        lines += [f"      {paint.signs['way']} {told[0]}", *(f"        {clean(line, 900)}" for line in told[1:])]
     if not one.comments[-1].calls_it:
         place = "the error is here" if one.kind in ERRORS else "this is the place"
         lines[-1] += f"   {paint.signs['here']} {paint('bold', place)}"
@@ -467,6 +472,7 @@ def found_as_json(answer: Answer) -> str:
             "not_checked": dict(sum((result.unchecked for result in answer.results), Counter())),
             "languages_left_out": dict(sum((result.left_out for result in answer.results), Counter())),
             "partly_read": listed("partly_read"),
+            "written_by_program": listed("by_program"),
             "folders_left_out": listed("skipped_folders"),
             "links_not_followed": listed("links"),
             "more_rounds": any(result.more_rounds for result in answer.results),
@@ -661,6 +667,7 @@ def as_json(result: ScanResult, findings: list[Finding], known: int, all_message
             "messages_not_judged": result.not_judged,
             "not_checked": dict(result.unchecked),
             "partly_read": result.partly_read,
+            "written_by_program": result.by_program,
             "folders_left_out": result.skipped_folders,
             "excluded": {
                 "folders": result.excluded_names["folder"],

@@ -376,3 +376,14 @@ def test_code_beside_a_test_is_no_test(before):
 ])
 def test_what_only_a_test_runs_is_passed_over(code):
     assert not read(code + "\n").findings
+
+
+@pytest.mark.parametrize("before", ['/* /* */ " */\n// " r####"', 'const A: &CStr = cr#"a " b"#;', "/* /* /* */ */ */"])
+def test_what_looks_like_a_text_hides_no_code(before):
+    found = read(f"{before}\n{FAILS}\n")
+    assert [f.rule for f in found.findings] == ["vague-message"] and not found.partly_read
+
+
+def test_code_that_is_cut_off_or_holds_too_much_is_said_to_be_read_in_part():
+    assert read('fn b() {}\nconst A: &str = r#"a"; fn a() {}\n').partly_read
+    assert read("fn a() {" + 'print!("a");' * 20_001 + "}").partly_read

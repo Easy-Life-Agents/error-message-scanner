@@ -265,6 +265,8 @@ class FileFacts:
     # Lines that a comment giving a reason covers.
     accepted: set[int] = field(default_factory=set)
     partly_read: bool = False
+    # A program wrote this file, as it says itself.
+    by_program: bool = False
     # How much has been recorded, and whether that is all one file may add.
     kept: int = 0
     full: bool = False

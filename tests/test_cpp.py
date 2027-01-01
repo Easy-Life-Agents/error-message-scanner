@@ -346,3 +346,8 @@ def test_a_file_made_to_keep_it_busy(code):
     begun = time.process_time()
     scan_source("a.cpp", code.encode())
     assert time.process_time() - begun < 15
+
+
+def test_a_catch_inside_a_macro_is_found():
+    found = scan_source("a.cpp", b"void f() {\n  RUN_IT( try { g(); } catch (...) { } )\n}\n")
+    assert [(one.rule, one.line) for one in found.findings] == [("silent-catch", 2)]

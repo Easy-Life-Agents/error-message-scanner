@@ -55,6 +55,8 @@ FOR_COMPILER = re.compile(
     rb"\b__(?!attribute|extension|typeof|builtin|asm|inline|func|int\d|[us]\d|[lb]e\d|volatile|const|signed|restrict|VA)"
     rb"[a-z]\w*(?=\s+[\w*])"
 )
+# What shows that code stands inside a macro, which would be lost with it.
+HOLDS_CODE = re.compile(rb"[{;]|\b(?:catch|throw|return|goto|exit|abort)\b")
 CALLED = re.compile(rb"^[ \t]*+(\w++)(?=[ \t]*+\()", re.MULTILINE)
 LOOP = re.compile(rb"for_?each|FOR_?EACH")
 DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)\b", re.MULTILINE)
@@ -127,6 +129,8 @@ def _prepared(source: bytes, more: tuple[tuple[re.Pattern[bytes], bytes], ...] =
     made = bytearray(source)
     for sign, word in more:
         for found in sign.finditer(source):
+            if b"{" in found[0]:
+                continue
             _blank(made, *found.span())
             made[found.start() : found.start() + len(word)] = word
     for sign, word in ((SLOTS, b""), (SIGNALS, b"public")):
@@ -145,7 +149,7 @@ def _prepared(source: bytes, more: tuple[tuple[re.Pattern[bytes], bytes], ...] =
             head = found[1] or found[2]
             made[found.start() : found.end()] = (head + b" 1").ljust(len(found[0]))
     for found in LINE.finditer(source):
-        if TELLS.search(found[1]) or found[1] in VALUES:
+        if TELLS.search(found[1]) or found[1] in VALUES or HOLDS_CODE.search(found[2] or b""):
             continue
         before, after = _before(source, found.start()), source[found.end() : found.end() + 300].lstrip()
         if (not before or before.endswith(BEFORE) or before.startswith(b"#") or LINE.match(before)) and not (
@@ -155,9 +159,12 @@ def _prepared(source: bytes, more: tuple[tuple[re.Pattern[bytes], bytes], ...] =
     return bytes(made)
 
 
-def _without(source: bytes, faults: list[Node], starts: list[int]) -> bytes:
-    """The code without the macros on the lines of these faults."""
-    made = bytearray(source)
+def _without(source: bytes, faults: list[Node], starts: list[int], keep: bool) -> tuple[bytes, bool]:
+    """The code without the macros on the lines of these faults, and whether one of them holds code.
+
+    With `keep` that code stays: of `RUN( f(); )` only the name and the parentheses are taken out.
+    """
+    made, code = bytearray(source), False
     done = -1
     spans = sorted((max(0, n.start_point[0] - LINES_BEFORE), min(n.end_point[0], n.start_point[0] + 3)) for n in faults)
     for first, last in spans:
@@ -178,9 +185,16 @@ def _without(source: bytes, faults: list[Node], starts: list[int]) -> bytes:
                 if line and not line.strip():
                     made[found.start() : found.end()] = b"if".ljust(len(found[0]))
                 continue
+            if HOLDS_CODE.search(source, found.end(), end):
+                code = True
+                if keep:
+                    done = source.index(b"(", found.end()) + 1
+                    _blank(made, found.start(), done)
+                    _blank(made, end - 1, end)
+                    continue
             _blank(made, found.start(), end)
             done = end
-    return bytes(made)
+    return bytes(made), code
 
 
 def _one_way(source: bytes, faults: list[Node], starts: list[int], every: bool = False) -> tuple[bytes, bool]:
@@ -240,22 +254,25 @@ def without_macros(
     made = _prepared(source, more)
     if made != source and _how_bad(left := _faults(tried := parse(made))) < _how_bad(faults):
         plain, tree, faults = made, tried, left
+    whole = True
     for _ in range(ROUNDS):
         if not faults:
             break
-        made = _without(plain, faults, starts)
+        made, code = _without(plain, faults, starts, keep=True)
         if made == plain:
             break
-        tried = parse(made)
-        left = _faults(tried)
+        left = _faults(tried := parse(made))
+        if code and _how_bad(left) >= _how_bad(faults):
+            made, _ = _without(plain, faults, starts, keep=False)
+            left = _faults(tried := parse(made))
+            whole = whole and _how_bad(left) >= _how_bad(faults)
         if _how_bad(left) >= _how_bad(faults):
             break
         plain, tree, faults = made, tried, left
-    whole = True
     if faults:
         made, lost = _one_way(plain, faults, starts)
         if made != plain and _how_bad(left := _faults(tried := parse(made))) < _how_bad(faults):
-            plain, tree, faults, whole = made, tried, left, not lost
+            plain, tree, faults, whole = made, tried, left, whole and not lost
     if faults:
         made, lost = _one_way(plain, faults, starts, every=True)
         # One fault can be the whole file, where its classes are no longer known, and several small ones are better.

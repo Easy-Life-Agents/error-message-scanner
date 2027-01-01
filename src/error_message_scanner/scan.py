@@ -130,6 +130,7 @@ class FileResult:
     messages: list[MessageEntry] = field(default_factory=list)
     statuses: Counter = field(default_factory=Counter)
     partly_read: bool = False
+    by_program: bool = False
     problem: str = ""
     # The size of what it adds to a report.
     size: int = 0
@@ -169,6 +170,8 @@ class ScanResult:
     unchecked: Counter = field(default_factory=Counter)
     unchecked_examples: dict[str, list[str]] = field(default_factory=dict)
     partly_read: list[str] = field(default_factory=list)
+    # Files that say a program wrote them, so that what they report is listed and not judged.
+    by_program: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     skipped_folders: list[str] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
@@ -418,6 +421,7 @@ def _scan_once(
         handlers=len(facts.handlers),
         statuses=Counter(m.status for m in messages),
         partly_read=facts.partly_read,
+        by_program=facts.by_program,
         texts=facts.texts,
         around=_around(path, source, facts.around, search),
         wanted=[(place, line) for place, file, line in search.places if file == path] if search is not None else [],
@@ -971,6 +975,8 @@ def scan(
                 result.files.append(file)
         if file.partly_read:
             result.name(result.partly_read, file.path)
+        if file.by_program:
+            result.name(result.by_program, file.path)
     if result.not_named:
         result.problems.append(f"{result.not_named:,} more paths are not named here, the list was already too long")
     if earlier is not None:

@@ -108,7 +108,7 @@ HOLDS_CODE = {b"stream", b"try_stream"}
 HOLDS_ARMS = {b"select", b"select_biased"}
 # All of Rust that matters for finding the end of a macro.
 TOKEN = re.compile(
-    rb"//[^\n]*|(?P<note>/\*)|(?P<raw>\bb?r#{0,255}\")|(?P<text>\")|'(?:[^'\\\n]|\\[^\n][^'\n]{0,10})'|"
+    rb"//[^\n]*|(?P<note>/\*)|(?P<raw>\b[bc]?r#{0,255}\")|(?P<text>\")|'(?:[^'\\\n]|\\[^\n][^'\n]{0,10})'|"
     rb"(?P<macro>\b[A-Za-z_]\w*+)![ \t]*(?P<opens>[(\[{])|(?P<open>[(\[{])|(?P<close>[)\]}])|"
     rb"(?P<arrow>=>)|"
     rb"(?P<sign>(?:(?<=[(,=])\s*|(?<=\n)[ \t]*)[%?](?=[\w(&*]))|"
@@ -117,6 +117,7 @@ TOKEN = re.compile(
 )
 # `; "text")` after values, and not `; "key" => value`.
 TEXT_BEHIND = re.compile(rb"\s*+r?#*\"(?:[^\"\\]|\\.)*+\"#*+\s*+(?!=>)", re.DOTALL)
+NOTE_SIGN = re.compile(rb"/\*|\*/")
 TEXT_END = re.compile(rb"(?:[^\"\\]|\\.)*+\"", re.DOTALL)
 # The most signs that are passed over in one file. Each one makes the parser a little slower.
 MAX_CUTS = 20_000
@@ -131,6 +132,16 @@ def _path(node: Node | None) -> str:
     if node is None or node.end_byte - node.start_byte > MAX_NAME:
         return ""
     return re.sub(r"::<.*>|<.*>|\s", "", text_of(node), flags=re.DOTALL).replace("::", ".").strip(".")
+
+
+def _note_end(source: bytes, at: int) -> int:
+    """Where a comment ends that is open at `at`, past those inside it, and 0 when it never does."""
+    depth = 1
+    for sign in NOTE_SIGN.finditer(source, at):
+        depth += 1 if sign[0] == b"/*" else -1
+        if not depth:
+            return sign.end()
+    return 0
 
 
 def _is_for_tests(attribute: str) -> bool:
@@ -182,6 +193,7 @@ class RustPack(CurlyPack):
         self._said: list[tuple[Node, Above]] = []
         # Up to where the code is a test, and whether the next item is one.
         # How far the tests go that were met last, and what an attribute of the next one stands in.
+        self._cut_off = False
         self._test_until = 0
         self._test_next: int | None = None
         # Types that are errors, whatever they are called.
@@ -208,27 +220,30 @@ class RustPack(CurlyPack):
         self._source = source
         return parse_without(parser, source, self._cuts(source))
 
-    @staticmethod
-    def _cuts(source: bytes) -> list[tuple[int, int]]:
+    def _cuts(self, source: bytes) -> list[tuple[int, int]]:
         """What the parser has to pass over, in order."""
         cuts: list[tuple[int, int]] = []
         # Each bracket that is open: what kind of macro it belongs to, and where the head of its next arm begins.
         open_: list[list] = []
         next_ = 0
+        self._cut_off = False
         while len(cuts) < MAX_CUTS and (found := TOKEN.search(source, next_)) is not None:
             kind, at, next_ = found.lastgroup, found.start(), found.end()
             if kind in ("note", "raw", "text"):
                 if kind == "text":
                     end = TEXT_END.match(source, next_)
                     next_ = end.end() if end is not None else 0
+                elif kind == "note":
+                    next_ = _note_end(source, next_)
                 else:
-                    close = b"*/" if kind == "note" else b'"' + b"#" * found[0].count(b"#")
+                    close = b'"' + b"#" * found[0].count(b"#")
                     next_ = source.find(close, next_) + len(close)
                     next_ = 0 if next_ < found.end() else next_
                 if not next_:
                     # It is never closed, so nothing behind it is code. The parser would look for the end of each one.
                     if kind == "raw":
                         cuts.append((found.end(), len(source)))
+                    self._cut_off = True
                     break
                 continue
             around = open_[-1] if open_ else None
@@ -280,6 +295,7 @@ class RustPack(CurlyPack):
                 end = re.compile(rb"\s*(?:\"[^\"\n]*\"|[&\w:.]+)\s*,").match(source, found.end())
                 if end:
                     cuts.append((at, end.end()))
+        self._cut_off = self._cut_off or len(cuts) >= MAX_CUTS
         # An arm that is passed over can hold signs that are as well.
         return sorted(set(cuts))
 
@@ -296,6 +312,8 @@ class RustPack(CurlyPack):
         return super().read(source, rules, extension)
 
     def finish(self, facts: FileFacts) -> None:
+        # The macros behind that place were not read as the calls they are.
+        facts.partly_read = facts.partly_read or self._cut_off
         for called, node, words, function in self._unread:
             if called in self._gives and facts.has_room(node.end_byte - node.start_byte):
                 facts.suppressions.append(Suppression(line_of(node), text_of(node), function, words))

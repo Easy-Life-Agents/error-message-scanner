@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
@@ -387,6 +387,7 @@ class LanguagePack:
         stack: list[tuple[Node, Above | None, Function | None, Handler | None]] = [(tree.root_node, None, None, None)]
         comments: list[tuple[Node, Handler | None]] = []
         told: list[tuple[Node, Above | None]] = []
+        asked = sorted(rules.told_at)
         while stack and not facts.full:
             node, above, function, handler = stack.pop()
             if node.type in self.comment_types:
@@ -394,10 +395,10 @@ class LanguagePack:
                 continue
             if node.type in self.function_types:
                 function = self.read_function(node, above) or function
-            if rules.told_at and node.type in self.told_types and any(
-                line_of(node) <= line <= node.end_point[0] + 1 for line in rules.told_at
-            ):
-                told.append((node, above))
+            if asked and node.type in self.told_types:
+                place = bisect_left(asked, line_of(node))
+                if place < len(asked) and asked[place] <= node.end_point[0] + 1:
+                    told.append((node, above))
             if node.type in self.scope_types:
                 self._note_function(node, function if node.type in self.function_types else None, above, facts)
             if self.is_handler(node, above) and facts.has_room(node.end_byte - node.start_byte):

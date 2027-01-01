@@ -278,3 +278,9 @@ def test_a_file_made_to_keep_it_busy(code):
     begun = time.process_time()
     scan_source("a.c", code.encode())
     assert time.process_time() - begun < 15
+
+
+def test_code_inside_a_macro_is_not_lost_without_a_word():
+    for code in (b"void f(void) {\n  RUN_IT( if (!malloc(3)) { exit(1); } )\n}\n", b"RUN_IT(x; exit(1))\nint a;\n"):
+        found = scan_source("a.c", code)
+        assert found.findings or found.partly_read, code
