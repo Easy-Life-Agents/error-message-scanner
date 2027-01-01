@@ -110,4 +110,5 @@ def test_choosing_a_language_that_is_not_read_is_explained(tmp_path, capsys):
     with pytest.raises(SystemExit) as stopped:
         main([str(tmp_path), "--language", "Ruby"])
     assert stopped.value.code == 2
-    assert "Ruby is not read yet, choose from C#, HTML, Java, JavaScript, PHP, Python, Shell" in capsys.readouterr().err
+    told = "Ruby is not read yet, choose from C#, C++, HTML, Java, JavaScript, PHP, Python, Shell"
+    assert told in capsys.readouterr().err

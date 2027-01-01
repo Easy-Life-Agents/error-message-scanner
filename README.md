@@ -33,6 +33,7 @@ open for discussion.
 | TypeScript | All that JavaScript has, in `.ts` and `.tsx` |
 | Java | SLF4J, Log4j, `java.util.logging`, Spring, Android `Log` and `Toast` |
 | C# | `ILogger`, Serilog, NLog, log4net, ASP.NET results, `ModelState`, `MessageBox`, `[Required(ErrorMessage = …)]` |
+| C++ | `std::cerr`, `spdlog`, glog and Abseil `LOG(ERROR)`, Qt, Boost, `fprintf(stderr, …)`, `MessageBox`, a `std::error_code` nobody reads |
 | Twig | Translated text, error boxes, `ignore missing`, JavaScript in a `<script>` |
 | HTML | Error boxes and scripts, also in pages with Jinja or Django marks |
 | Svelte | Scripts, functions in the markup, error boxes, `{:catch}` blocks |
@@ -58,6 +59,11 @@ In C#, a `catch` that returns `false` in a method called `TryX`, and an empty on
 are left alone, as both are the usual way to say so. Razor pages (`.cshtml` and `.razor`) are not read, and texts kept in
 a `.resx` file are listed as not judged.
 
+In C++, a `.h` file is read when there is C++ beside it or in it, and is taken for C otherwise. What a macro stands for is
+only known to a compiler. Those that get in the way of reading a file are passed over, and a file where that is not
+enough is named as read only in part: what it does find there is still worth reading. In big projects with many macros
+that is a fifth to a half of the files. A `catch` with such a macro in it is never called silent. C is not read yet.
+
 A few correct lines are newer than the parsers, such as `export type * from './a'` in TypeScript. A file with one is
 still read and is named as read only in part. `--allow-partial` accepts it.
 
@@ -67,7 +73,6 @@ The list stays open, and languages are added one at a time. These come next, in 
 
 | Language | Why it is not simply like the others |
 |---|---|
-| C++ | Exceptions, and results that are left unread |
 | C | No exceptions: `perror`, `errno`, and results that are left unread |
 | Objective-C | `NSError` and `@catch` |
 | Go | An error is a value, which can be left unread with `_` |

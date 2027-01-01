@@ -28,8 +28,10 @@ ENTITIES = {"&lt;": "<", "&gt;": ">", "&quot;": '"', "&amp;": "&"}
 # `{@link Order}`, `{@code null}`.
 INLINE_TAG = re.compile(r"\{@(?:link|linkplain|code|literal|see)\s+([^{}]*)\}")
 # The lists that follow the words: `@param`, `:param x:`, `Args:` and a heading with a line below it.
+# What Doxygen writes before the words themselves.
+BRIEF = re.compile(r"^(\s*)[@\\](?:brief|short|details)\s+", re.MULTILINE)
 LISTS = re.compile(
-    r"^\s*(?:@\w|\\(?:param|return)|:(?:param|type|returns?|rtype|raises?)\b"
+    r"^\s*(?:@\w|\\[a-z]{2}|:(?:param|type|returns?|rtype|raises?)\b"
     r"|(?:Args|Arguments|Parameters|Params|Returns?|Raises|Yields|Throws|Examples?|Usage|Attributes)\s*:?\s*$)"
 )
 # One of those lists on the same line as the words.
@@ -79,7 +81,7 @@ def _shorter(text: str) -> str:
 
 
 def _words(text: str) -> str:
-    text = NAMED_TAG.sub(r"\1", INLINE_TAG.sub(r"\1", text))
+    text = NAMED_TAG.sub(r"\1", INLINE_TAG.sub(r"\1", BRIEF.sub(r"\1", text)))
     text = TAG.sub("", PARAGRAPH.sub("\n\n", ITEM.sub("\n- ", EXAMPLE.sub("\n\n", text))))
     for sign, letter in ENTITIES.items():
         text = text.replace(sign, letter)

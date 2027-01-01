@@ -105,6 +105,7 @@ def _call_rule(entry: dict) -> CallRule:
         placeholders=entry.get("placeholders", False),
         in_catch=entry.get("in_catch", False),
         name_is_enough=entry.get("name_is_enough", False),
+        exact=entry.get("exact", False),
         names_item=entry.get("names_item", False),
     )
 

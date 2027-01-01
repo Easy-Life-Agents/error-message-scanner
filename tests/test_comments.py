@@ -68,6 +68,9 @@ CODE = {
               "  void pay() { throw new IOException(\"The order was not paid\"); }\n}\n",
     "a.cs": "/// <summary>Talks to the bank.</summary>\nclass Bank {\n  /// <summary>\n  /// Sends the money.\n"
             "  /// </summary>\n  [Once]\n  void Pay() { throw new IOException(\"The order was not paid\"); }\n}\n",
+    "a.cpp": "/// Talks to the bank.\nclass Bank {\n"
+             "  /**\n   * @brief Sends the money.\n   * \\param id which one\n   */\n"
+             "  template <class T>\n  void pay(T id) { throw std::runtime_error(\"The order was not paid\"); }\n};\n",
 }
 
 

@@ -70,6 +70,14 @@ WORDS_OF = {
         "params get set init value lock checked unchecked fixed unsafe delegate event operator implicit explicit "
         "typeof nameof default extern volatile global where",
     ),
+    "C++": (
+        f"{CURLY_CONTROL} goto co_await co_return co_yield",
+        "new delete nullptr NULL true false void bool char char8_t char16_t char32_t wchar_t short int long float "
+        "double signed unsigned size_t auto const constexpr consteval constinit static inline extern mutable volatile "
+        "register thread_local explicit virtual override final public private protected friend class struct union enum "
+        "namespace using typedef typename template concept requires operator this sizeof alignof alignas decltype "
+        "noexcept static_cast dynamic_cast const_cast reinterpret_cast static_assert and or not",
+    ),
     "JavaScript": SCRIPT,
     "TypeScript": (
         SCRIPT[0],
@@ -118,6 +126,7 @@ CODE = {
     ),
     "Java": CURLY,
     "C#": CURLY,
+    "C++": CURLY,
     "JavaScript": CURLY,
     "TypeScript": CURLY,
 }

@@ -25,7 +25,7 @@ The list is open. A language needs four things:
    to `pyproject.toml` and to `PACKAGES` in `tools/build_zip.py`, then run `python tools/build_zip.py --lock`.
 2. **A pack** in `src/error_message_scanner/languages/`, listed in `PACKS`. `base.py` says what a pack answers: what
    catches an error, what raises one, what a call and a text look like. A language with braces and exceptions can start
-   from `curly.py`, as Java, JavaScript and C# do.
+   from `curly.py`, as Java, JavaScript, C# and C++ do.
 3. **A rule file** in `packs/`, with the calls of the language's usual loggers and frameworks.
 4. **Tests:** a silent catch, a lost cause, a vague message, a good message, a text kept in a variable and one kept in
    another file, a reason in a comment, and a broken file. Then run the scanner on a large real project and read what it

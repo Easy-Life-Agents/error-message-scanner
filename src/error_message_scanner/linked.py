@@ -28,7 +28,9 @@ CALLED = "()"
 # What stands before the place of a function that is written inside another one.
 INSIDE = "@"
 # What joins the words of a namespace, in the languages where a file says its own.
-SIGNS = {"namespace": "\\", "package": ".", "using": "."}
+SIGNS = {"namespace": "\\", "package": ".", "using": ".", "include": "."}
+# What stands behind a class when a name may as well belong to none, but to the namespace around it.
+OR_OUTSIDE = "?"
 CLASS_WORD = re.compile(r"[A-Z]\w*")
 # A short name for the folder with the code, such as `@/lib/errors`.
 ALIAS = re.compile(r"^(?:[@~#]/|\$(?=lib/))")
@@ -132,6 +134,8 @@ class Links:
     classes: dict[str, tuple[str, ...] | None] = field(default_factory=dict)
     # Those of them that say that other files hold a part of them too.
     parts: set[str] = field(default_factory=set)
+    # Those whose body is in this file, where a method can be written outside of it.
+    whole: set[str] = field(default_factory=set)
     # The texts a constant or a property can hold, and whether those are all of them.
     texts: dict[tuple[str, str], tuple[tuple[Written, ...], bool]] = field(default_factory=dict)
     # Classes of errors that write their own text, with its line.
@@ -140,6 +144,8 @@ class Links:
     imports: dict[str, tuple[str, str]] = field(default_factory=dict)
     # The namespace or package the file says it is in.
     module: str = ""
+    # The namespace of each name that stands in another one than `module`, where a file has more than one.
+    modules: dict[str, str] = field(default_factory=dict)
     # The modules whose names it all hands on, as in `export * from './errors'`.
     stars: list[str] = field(default_factory=list)
     # The functions called here, as the owner, the name and the number of arguments where that counts.
@@ -149,11 +155,14 @@ class Links:
     raised: set[str] = field(default_factory=set)
     size: int = 0
 
+    def module_of(self, name: str) -> str:
+        return self.modules.get(name, self.module)
+
     def has_room(self, *names: str) -> bool:
         """Counts one more record. False when there is no room for it."""
         length = sum(map(len, names))
         entries = sum(map(len, (self.functions, self.classes, self.texts, self.imports, self.calls, self.asked)))
-        entries += len(self.stars)
+        entries += len(self.stars) + len(self.modules)
         if entries >= MAX_LINKS or self.size + length > MAX_LINKED_IN_FILE:
             return False
         self.size += length + 50
@@ -168,7 +177,8 @@ class Known:
 
     `finds_by` says how a file names another: by its `path` with dots, as a
     `module` where a single word is a library, by the `namespace` or the
-    `package` written in it, or by those it says are in `using`. `above` is the folder that was scanned.
+    `package` written in it, or by those it says are in `using`. In C++ that is `include`, as only
+    there a function or a constant can stand in a namespace without a class. `above` is the folder that was scanned.
     """
 
     def __init__(self, finds_by: str = "path", above: str = "") -> None:
@@ -198,13 +208,13 @@ class Known:
     def add(self, path: str, links: Links) -> None:
         self._files[path] = links
         for name in links.classes:
-            self._classes.add(name, links.module, path)
+            self._classes.add(name, links.module_of(name), path)
         for owner, name, _ in links.functions:
             if not owner:
-                self._functions.add(name, links.module, path)
+                self._functions.add(name, links.module_of(name), path)
         for owner, name in links.texts:
             if not owner:
-                self._constants.add(name, links.module, path)
+                self._constants.add(name, links.module_of(name), path)
         self._renamed.update(name for name, (_, original) in links.imports.items() if name != original)
         short = module_path(path)
         self._by_path[short].append(path)
@@ -263,7 +273,7 @@ class Known:
         sign, links = SIGNS[self.finds_by], self._files.get(path)
         if links is None:
             return None
-        if self.finds_by == "using":
+        if self.finds_by in ("using", "include"):
             return self._in_use(table, name, links)
         head, _, rest = name.partition(sign)
         plain = False
@@ -302,8 +312,11 @@ class Known:
 
     def _whole(self, table: Table, found: list[str], name: str) -> tuple[str, str] | None:
         """One of the files that hold a part of the same class."""
-        same = table is self._classes and all(name in self._files[path].parts for path in found)
-        return (found[0], name) if same and len({self._files[path].module for path in found}) == 1 else None
+        files = [self._files[path] for path in found]
+        same = table is self._classes and all(name in one.parts for one in files)
+        if not same or len({one.module_of(name) for one in files}) != 1 or sum(name in one.whole for one in files) > 1:
+            return None
+        return found[0], name
 
     def _parts(self, found: tuple[str, str]) -> list[tuple[str, str]]:
         """A class with the other files that hold a part of it."""
@@ -311,8 +324,11 @@ class Known:
         links = self._files[home]
         if name not in links.parts:
             return [found]
-        others = [path for path in self._classes.within(links.module, name) if path != home]
+        others = [path for path in self._classes.within(links.module_of(name), name) if path != home]
         self._spend(len(others))
+        if sum(name in self._files[path].whole for path in (home, *others)) > 1:
+            # Two classes of one name, and nothing says whose part is whose.
+            return [found]
         return [found, *((path, name) for path in others if name in self._files[path].parts)]
 
     def _one(self, found: Sequence[str], name: str) -> tuple[str, str] | None:
@@ -442,13 +458,12 @@ class Known:
             home = self._find(self._functions, name, path)
             found = (home[0], "", home[1]) if home is not None else None
         else:
-            for home, parent in self._parents(owner, path):
+            for home, parent in self._parents(owner.removesuffix(OR_OUTSIDE), path):
                 if (parent, name, arity) in self._files[home].functions:
                     found = home, parent, name
                     break
             else:
-                module = self._module(owner, path)
-                home = self._handed_on(self._functions, name, module, path) if module else None
+                home = self._outside(self._functions, owner, name, path)
                 found = (home[0], "", home[1]) if home is not None else None
         if found is None or found[0] not in self._files:
             return None
@@ -462,7 +477,7 @@ class Known:
         if key is not None or not self._either:
             return self._passed_on.get(key) if key is not None else None
         # Each of them may be the one called.
-        last = re.split(r"[.\\]", owner)[-1]
+        last = re.split(r"[.\\]", owner.removesuffix(OR_OUTSIDE))[-1]
         found = [
             self._passed_on.get((home, "", known, arity)) or self._passed_on.get((home, last, name, arity))
             for home, known in self._either
@@ -499,11 +514,17 @@ class Known:
         table = self._functions if sign else self._constants
         if not owner:
             return self._alone(self._find(table, bare, path), sign, path)
-        for home, parent in self._parents(owner, path):
+        for home, parent in self._parents(owner.removesuffix(OR_OUTSIDE), path):
             if (parent, name) in self._files[home].texts:
                 return self._at(home, parent, name, path)
+        return self._alone(self._outside(table, owner, bare, path), sign, path)
+
+    def _outside(self, table: Table, owner: str, name: str, path: str) -> tuple[str, str] | None:
+        """A function or a constant that stands in no class: `owner` is then a module or a namespace."""
+        if self.finds_by == "include":
+            return self._find(table, name if owner.endswith(OR_OUTSIDE) else f"{owner}.{name}", path)
         module = self._module(owner, path)
-        return self._alone(self._handed_on(table, bare, module, path) if module else None, sign, path)
+        return self._handed_on(table, name, module, path) if module else None
 
     def _alone(self, home: tuple[str, str] | None, sign: str, path: str) -> tuple[tuple[Written, ...], bool] | None:
         """The same for one that stands in no class."""

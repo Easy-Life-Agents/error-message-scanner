@@ -44,7 +44,7 @@ CODE_NAME = re.compile(r"(?i)(status|code|id|errno|type|kind|key|name|field|path
 BLOCKS = {
     "block", "statement_block", "compound_statement", "program", "module", "colon_block", "constructor_body",
     "switch_case", "switch_default", "switch_section", "switch_block_statement_group", "case_statement",
-    "default_statement", "compilation_unit",
+    "default_statement", "compilation_unit", "translation_unit",
 }
 PLAIN_BLOCKS = {"block", "statement_block", "compound_statement"}
 # What stands between an assignment and its block when the assignment is always made.
@@ -64,7 +64,7 @@ OWN = {"self", "cls", "this", "$this", "static"}
 WAITED = {"await", "await_expression"}
 LOOPS = {
     "for_statement", "while_statement", "do_statement", "for_in_statement", "enhanced_for_statement",
-    "foreach_statement",
+    "foreach_statement", "for_range_loop",
 }
 LEAVES = {"return_statement", "raise_statement", "throw_statement", "throw_expression", "exit_statement"}
 JUMPS = {"break_statement", "continue_statement"}
@@ -346,10 +346,7 @@ class Follower:
                 found = self._member(self.pack.class_around(above), name)
                 if found is not None:
                     return found
-        of = self.pack.owner_name(owner, above)
-        if not owner and self.pack.finds_by == "using":
-            # No constant stands outside a class there, so it is one of a parent or of another part of this class.
-            of = self.pack.class_around(above)
+        of = self.pack.owner_name(owner, above) if owner else self.pack.bare_owner(above)
         if owner and of == owner and (home := self.home(owner, above)) is not None and home[0] != self.facts.root.id:
             # A variable or a parameter, whatever else has that name.
             return unknown()

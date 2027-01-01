@@ -34,10 +34,10 @@ LEFT_OUT = {
 KEEP_IN_LOG = "Write the text of the error in the log, so that it is not lost."
 EXAMPLE = "Could not save invoice 412: the database is locked. Try again in a minute."
 SIGNS = {"Python": "# {}", "Shell": "# {}", "PHP": "// {}", "JavaScript": "// {}", "TypeScript": "// {}",
-         "Java": "// {}", "C#": "// {}", "Twig": "{{# {} #}}"}
+         "Java": "// {}", "C#": "// {}", "C++": "// {}", "Twig": "{{# {} #}}"}
 # What a catch looks like that gives the error a name.
 NAMED = {"PHP": ("$e", "catch (\\Exception $e)"), "Java": ("e", "catch (Exception e)"),
-         "C#": ("e", "catch (Exception e)")}
+         "C#": ("e", "catch (Exception e)"), "C++": ("e", "catch (const std::exception& e)")}
 NAME = re.compile(r"\$?[^\W\d]\w{0,39}")
 
 
@@ -85,6 +85,8 @@ def lost_cause(language: str, caught: str, source: str) -> tuple[str, str]:
         f"new ...($message, previous: {name})",
         "Java": f"{first}Then give it to the new one as its cause, for example: new ...(message, {name})",
         "C#": f"{first}Then give it to the new one as its inner error, for example: new ...(message, {name})",
+        "C++": f"{first}Put `{name}.what()` in the text of the new one, or raise it with "
+        "`std::throw_with_nested(...)`, which keeps the first error as well.",
     }.get(
         language,
         f"{first}Then give it to the new one as its cause, for example: new Error(message, {{ cause: {name} }})",
@@ -99,6 +101,12 @@ def lost_cause(language: str, caught: str, source: str) -> tuple[str, str]:
 
 
 def thrown_again(language: str, source: str) -> tuple[str, str]:
+    if language == "C++":
+        return (
+            "The error is raised again as a copy, and the copy is of the kind named in the catch. What a more exact "
+            "error also holds is lost, and so is its own kind.",
+            f"Write `throw;` without the name, which raises the same error again.\n{on_purpose(language, source)}",
+        )
     return (
         "The error is raised again in a way that loses the place where it began. Whoever reads it is sent to this "
         "line, and not to the line that failed.",
@@ -119,6 +127,11 @@ NOT_CHECKED_COMMAND = (
     "The error text of this command is thrown away, and nothing checks whether it worked. If it fails, nobody is told.",
     "Let the error text through, by taking out the part that throws it away.\n"
     f"Check whether the command worked, and say what failed when it did not.\n{on_purpose('Shell')}",
+)
+CODE_NOT_READ = (
+    "This call says only in an error code that it failed, and nothing reads that code. If it fails, nobody is told.",
+    "Check the error code after this line, and write in the log what failed and why, with `.message()` of the code.\n"
+    f"{on_purpose('C++')}",
 )
 MISSING_TEMPLATE = (
     "If this template is missing, that part of the page is left out and nobody is told.",

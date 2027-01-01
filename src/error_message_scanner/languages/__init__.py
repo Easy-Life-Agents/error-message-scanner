@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .base import LanguagePack
+from .cpp import CppPack
 from .csharp import CSharpPack
 from .html import HtmlPack
 from .java import JavaPack
@@ -15,8 +16,8 @@ from .twig import TwigPack
 from .typescript import TypeScriptPack
 
 PACKS: tuple[LanguagePack, ...] = (
-    PythonPack(), PhpPack(), JavaScriptPack(), TypeScriptPack(), JavaPack(), CSharpPack(), TwigPack(), HtmlPack(),
-    SveltePack(), ShellPack(),
+    PythonPack(), PhpPack(), JavaScriptPack(), TypeScriptPack(), JavaPack(), CSharpPack(), CppPack(), TwigPack(),
+    HtmlPack(), SveltePack(), ShellPack(),
 )
 
 BY_EXTENSION = {extension: pack for pack in PACKS for extension in pack.extensions}

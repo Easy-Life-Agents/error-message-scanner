@@ -145,6 +145,10 @@ class CSharpPack(CurlyPack):
                 return home, count
         return super().meant(facts, above, receiver, name, count)
 
+    def bare_owner(self, above: Above | None) -> str:
+        """No constant stands outside a class there, so it is one of a parent or of another part of this class."""
+        return self.class_around(above)
+
     def owner_name(self, owner: str, above: Above | None) -> str | None:
         return owner if "." in owner and DOTTED.fullmatch(owner) else super().owner_name(owner, above)
 

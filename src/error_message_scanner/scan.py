@@ -37,8 +37,8 @@ PACKAGE_NAMES = {"build", "contrib", "dist", "env", "vendor"}
 # Code this version has no pack for. Named in the report, never passed over.
 UNCHECKED = {
     ".vue": "Vue", ".kt": "Kotlin", ".go": "Go",
-    ".rb": "Ruby", ".rs": "Rust", ".swift": "Swift", ".c": "C", ".h": "C", ".cc": "C++", ".cpp": "C++",
-    ".hpp": "C++", ".scala": "Scala", ".pl": "Perl", ".ps1": "PowerShell",
+    ".rb": "Ruby", ".rs": "Rust", ".swift": "Swift", ".c": "C", ".h": "C",
+    ".scala": "Scala", ".pl": "Perl", ".ps1": "PowerShell",
     ".dart": "Dart", ".lua": "Lua", ".groovy": "Groovy",
     ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".clj": "Clojure", ".fs": "F#", ".vb": "Visual Basic",
     ".m": "Objective-C", ".mm": "Objective-C", ".r": "R", ".jl": "Julia", ".pyx": "Cython",
@@ -46,6 +46,15 @@ UNCHECKED = {
     ".aspx": "ASP.NET", ".cshtml": "Razor", ".razor": "Razor", ".jsp": "JSP", ".cfm": "ColdFusion",
 }
 UNKNOWN = "unknown"
+# C and C++ share this extension. In a file of its own, these words say that it is C++.
+HEADER = ".h"
+CPP = "C++"
+IN_CPP = re.compile(
+    rb"^[ \t]*(?:class\s+\w+[^;()]{0,300}\{|namespace\b[^;{]{0,200}\{|template\s*<|(?:public|private|protected)\s*:"
+    rb"|using\s+(?:namespace\b|\w+\s*=|[\w:]+;))"
+    rb"|\bstd::|^#[ \t]*include[ \t]*<(?:string|vector|memory|map|iostream|stdexcept|functional)>", re.MULTILINE,
+)
+IN_OBJECTIVE_C = re.compile(rb"^[ \t]*(?:@(?:interface|protocol|class|import)\b|#[ \t]*import\b)", re.MULTILINE)
 # Programs named on the first line of a script.
 INTERPRETERS = {
     "sh": "Shell", "bash": "Shell", "zsh": "Zsh", "dash": "Shell", "ksh": "Shell", "node": "JavaScript",
@@ -233,6 +242,14 @@ def language_of(file: Path, links: bool = True) -> str | None:
     words = [w.rsplit("/", 1)[-1] for w in first[2:].split() if not w.startswith("-") and "=" not in w]
     program = next((w for w in words if w != "env"), "")
     return INTERPRETERS.get(program.rstrip("0123456789."), UNKNOWN)
+
+
+def _in_cpp(file: Path, beside_cpp: bool, links: bool) -> bool:
+    """Whether a header is C++ and not C, which its name does not tell."""
+    source = read_file(str(file), MAX_BYTES, links=links)
+    if IN_OBJECTIVE_C.search(source):
+        return False
+    return beside_cpp or IN_CPP.search(source) is not None
 
 
 def scan_source(
@@ -677,6 +694,7 @@ def scan(
     until = time.monotonic() + seconds if seconds else None
     before = files_at(top.parent if root.is_file() else top, changed_since, until) if changed_since else {}
     work: list[Job] = []
+    headers: list[tuple[int, Path, str, bool]] = []
     exclude = [pattern for pattern in exclude or [] if pattern]
     used: set[str] = set()
 
@@ -709,17 +727,37 @@ def scan(
             if os.access(file, os.X_OK) or file == top or file.suffix.lower() in BY_EXTENSION:
                 result.name(result.problems, f"{shown}: could not be read ({error.strerror})")
             return
+        if file.suffix.lower() == HEADER:
+            headers.append((len(work), file, shown, drupal))
+            return
+        sort(file, shown, drupal, language, len(work))
+
+    def sort(file: Path, shown: str, drupal: bool, language: str | None, place: int) -> None:
         if language in BY_NAME and languages and language not in languages:
             result.left_out[language] += 1
         elif language in BY_NAME:
-            work.append((str(file), shown, ("drupal",) if drupal else (), language, all_messages or search is not None))
+            keep_messages = all_messages or search is not None
+            work.insert(place, (str(file), shown, ("drupal",) if drupal else (), language, keep_messages))
         elif language is not None:
             result.skip(language, shown)
+
+    def take_headers() -> None:
+        """Headers are C++ where there is C++ beside them, which is only known once all files are listed."""
+        beside = CPP in result.left_out or any(job[3] == CPP for job in work)
+        # From the last one to the first, so that each place is still the one it was.
+        for place, file, shown, drupal in reversed(headers):
+            try:
+                language = CPP if _in_cpp(file, beside, file == top) else UNCHECKED[HEADER]
+            except OSError as error:
+                result.name(result.problems, f"{shown}: could not be read ({error.strerror})")
+                continue
+            sort(file, shown, drupal, language, place)
 
     if root.is_file():
         drupal = _inside_drupal(root)
         # The person named this one, so a link is followed here and nowhere else.
         take(top, shown_name(root.name), drupal)
+        take_headers()
         if not (work or result.unchecked or result.left_out or result.problems):
             result.skip(UNKNOWN, shown_name(root.name))
     else:
@@ -781,6 +819,7 @@ def scan(
                 if not stat.S_ISREG(kind):
                     continue
                 take(full, shown, here in drupal_roots)
+        take_headers()
 
     if not root.is_file():
         result.unused_exclude = [p for p in dict.fromkeys(exclude) if p not in used]

@@ -24,9 +24,10 @@ It only reads the code. It never runs it, changes it or sends it anywhere.
 | Python | `logging`, FastAPI, Django messages |
 | Java | SLF4J, Log4j, Spring, Android |
 | C# | `ILogger`, Serilog, NLog, ASP.NET, `MessageBox` |
+| C++ | `std::cerr`, `spdlog`, `LOG(ERROR)`, Qt, `MessageBox`, a `std::error_code` nobody reads |
 | Shell | `die` and similar, `exit` with no message, `2>/dev/null` |
 
-The list stays open. C++, C, Objective-C and Go come next. [The full list](https://github.com/Easy-Life-Agents/error-message-scanner#languages) says what follows, and how to
+The list stays open. C, Objective-C, Go and Kotlin come next. [The full list](https://github.com/Easy-Life-Agents/error-message-scanner#languages) says what follows, and how to
 ask for a language or add one. Code in a language that is not read yet is counted and named, never passed over.
 
 ## What it needs

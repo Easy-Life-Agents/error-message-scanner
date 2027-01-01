@@ -21,14 +21,15 @@ IN_A_VARIABLE = "Its text comes from a variable or another call, so it cannot be
 NOT_READ = {IN_A_VARIABLE, GIVEN_BY_CALLER, WRITTEN_BY_CLASS}
 ACCEPTED = "A comment in the code gives a reason for it."
 
-# `throw e;` in C#, where `throw;` keeps the place the error began.
+# `throw e;` in C# and C++, where `throw;` raises the same error again.
 THROWN_AGAIN = re.compile(r"throw\s+\w+\s*;?")
 
 # The most of a message that is repeated in a report.
 MAX_SHOWN = 2000
 # Languages whose plainest error is called Error and not Exception.
 # The plainest errors of a language beside those that others have as well.
-ALSO_GENERIC = {"C#": {"ApplicationException", "SystemException", "InvalidOperationException"}}
+ALSO_GENERIC = {"C#": {"ApplicationException", "SystemException", "InvalidOperationException"},
+                "C++": {"exception", "runtime_error", "logic_error"}}
 NAMES_ERRORS = {"JavaScript", "TypeScript", "Java", "Twig", "HTML", "Svelte"}
 
 
@@ -76,7 +77,7 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
         elif not any(r.has_cause for r in handler.reports):
             problem, suggestion = lost_cause(language, handler.caught, handler.source)
             for line, source in handler.unchained:
-                again = language == "C#" and THROWN_AGAIN.fullmatch(source)
+                again = language in ("C#", "C++") and THROWN_AGAIN.fullmatch(source)
                 said, how = thrown_again(language, source) if again else (problem, suggestion)
                 add(
                     "lost-cause",

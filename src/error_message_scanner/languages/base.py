@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
-from tree_sitter import Language, Node, Parser
+from tree_sitter import Language, Node, Parser, Tree
 
 from ..comments import what_it_says
 from ..linked import INSIDE, MAX_STARS, Key
@@ -42,7 +42,7 @@ MAX_STEPS = 60
 MAX_TESTS = 3
 MAX_TEST = 300
 ELSE = "else_clause"
-DECORATOR, DECORATED = "decorator", "decorated_definition"
+DECORATOR, DECORATED = "decorator", {"decorated_definition", "template_declaration"}
 # Lines of remarks that are read as one comment.
 MAX_REMARKS = 60
 ELSE_IF = frozenset({"else_if_clause", "elif_clause"})
@@ -180,7 +180,7 @@ TEXT_KEYWORD = re.compile(r"(?i)^(msg|message|text|reason|detail|details|descrip
 def _above(node: Node, comments: list[Node], ends: dict[int, int]) -> tuple[str, int]:
     """The comment that ends right above a function or a class, and its first line. Lines of remarks are one comment."""
     # What decorates it stands between the two.
-    first = node.parent if node.parent is not None and node.parent.type == DECORATED else node
+    first = node.parent if node.parent is not None and node.parent.type in DECORATED else node
     while first.prev_named_sibling is not None and first.prev_named_sibling.type == DECORATOR:
         first = first.prev_named_sibling
     row = first.start_point[0]
@@ -233,9 +233,23 @@ class LanguagePack:
         """The parser's language. Few packs have more than one and need the file's extension."""
         raise NotImplementedError
 
+    def parse(self, parser: Parser, source: bytes) -> Tree:
+        return parser.parse(source)
+
+    def finish(self, facts: FileFacts) -> None:
+        """Adds what is only known once the whole file was read, before its names are followed."""
+
     def visit(self, node: Node, state: State) -> None:
         """Records what `node` reports, raises or hides."""
         raise NotImplementedError
+
+    def joined(self, receiver: str, name: str) -> str:
+        """A call as a report names it."""
+        return f"{receiver}{self.joined_by}{name}" if receiver else name
+
+    def bare_owner(self, above: Above | None) -> str:
+        """What a name belongs to that is no variable and has nothing before it."""
+        return ""
 
     def is_handler(self, node: Node, above: Above | None) -> bool:
         return node.type == self.handler_type
@@ -325,7 +339,7 @@ class LanguagePack:
     def read(self, source: bytes, rules: Rules, extension: str = "") -> FileFacts:
         if extension not in self._languages:
             self._languages[extension] = Language(self.grammar(extension))
-        tree = Parser(self._languages[extension]).parse(source)
+        tree = self.parse(Parser(self._languages[extension]), source)
         facts = FileFacts(partly_read=tree.root_node.has_error, names=Names())
         facts.root = tree.root_node
         # An explicit stack: generated code can nest deeper than Python's own limit.
@@ -379,6 +393,7 @@ class LanguagePack:
         self._read_comments(comments, source, facts)
         if told:
             self._tell(told, [node for node, _ in comments], source, facts)
+        self.finish(facts)
         Follower(self, facts, rules).run()
         return facts
 
@@ -627,7 +642,7 @@ class State:
             arguments = replace(arguments, positional=arguments.positional[:spread])
         rule = found.rule()
         if arguments.pick(rule) is not None:
-            call = f"{receiver}{self.pack.joined_by}{name}" if receiver else name
+            call = self.pack.joined(receiver, name)
             reports, held = len(self.facts.reports), len(self.facts.held)
             self.report(node, call, rule, arguments, False, passes=True, leads_to=known.meant)
             if found.unsure:
