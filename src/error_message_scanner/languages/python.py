@@ -49,6 +49,12 @@ class PythonPack(LanguagePack):
     spread_types = frozenset({"list_splat", "dictionary_splat"})
     handler_type = "except_clause"
 
+    def docstring(self, node: Node) -> Node | None:
+        body = node.child_by_field_name("body")
+        first = next((c for c in body.named_children if c.type != "comment"), None) if body is not None else None
+        inside = first.named_children[0] if first is not None and first.type == "expression_statement" else first
+        return inside if inside is not None and inside.type == "string" else None
+
     def grammar(self, extension: str = "") -> object:
         return tree_sitter_python.language()
 

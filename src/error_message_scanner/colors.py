@@ -33,8 +33,8 @@ STYLES = {
 # Bold has the color the terminal gives its text, so it can be read on white as well.
 BOLD = "1"
 # The lines of the report, and what stands for them where these characters cannot be written.
-DRAWN = {"part": "\u2501", "file": "\u2500", "code": "\u2502", "way": "\u2022"}
-PLAIN = {"part": "=", "file": "-", "code": "|", "way": "-"}
+DRAWN = {"part": "\u2501", "file": "\u2500", "code": "\u2502", "way": "\u2022", "here": "\u2190"}
+PLAIN = {"part": "=", "file": "-", "code": "|", "way": "-", "here": "<-"}
 
 # The words of each language, those that steer the program first.
 CURLY_CONTROL = "if else for while do switch case default break continue return try catch finally throw"
@@ -61,6 +61,14 @@ WORDS_OF = {
         "new null true false void int long short byte char double float boolean var static public private protected "
         "final abstract extends implements interface enum record class import package this super instanceof throws "
         "synchronized native transient volatile",
+    ),
+    "C#": (
+        f"{CURLY_CONTROL} foreach goto yield await when",
+        "new null true false void int uint long ulong short ushort byte sbyte char decimal double float bool string "
+        "object dynamic var const static public private protected internal sealed abstract override virtual partial "
+        "readonly required async interface enum record struct class namespace using this base is as in out ref "
+        "params get set init value lock checked unchecked fixed unsafe delegate event operator implicit explicit "
+        "typeof nameof default extern volatile global where",
     ),
     "JavaScript": SCRIPT,
     "TypeScript": (
@@ -109,6 +117,7 @@ CODE = {
         r"(?P<function>(?:(?<=[|&;(]\s)|(?<=\n)|(?<![\s\S]))[^\W\d][\w.-]*(?![\w.=-]))", r"(?P<word>[\w./-]+)",
     ),
     "Java": CURLY,
+    "C#": CURLY,
     "JavaScript": CURLY,
     "TypeScript": CURLY,
 }

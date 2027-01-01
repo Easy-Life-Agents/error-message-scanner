@@ -11,7 +11,7 @@ from dataclasses import asdict, replace
 from itertools import groupby
 
 from .colors import LONGEST, Paint, columns
-from .find import MANY_CALLS, Answer, Found
+from .find import ERRORS, MANY_CALLS, Answer, Found
 from .linked import Step
 from .model import (
     CALLER,
@@ -402,10 +402,29 @@ def _found(one: Found, paint: Paint) -> list[str]:
             lines.append(f"      {paint.signs['way']} {path}, line {call.line}{inside}")
         if MAX_PATHS < count <= MANY_CALLS:
             lines.append(f"      ... and {count - MAX_PATHS:,} more")
+    lines += _told(one, paint)
     for finding in one.findings:
         level = paint(f"bold {finding.severity}", LEVELS[finding.severity][0])
         lines += ["", f"    {level}  {paint('bold', RULES[finding.rule][0])}  {paint('quiet', finding.rule)}"]
         lines += [*_problem(finding, paint.width), "", *_fix(finding, paint)]
+    return lines
+
+
+def _told(one: Found, paint: Paint) -> list[str]:
+    """What the comments say, in the order things happen: the code that calls the function first, the place last."""
+    if not one.comments:
+        return []
+    lines = ["", "    What was happening, from the comments in the code:"]
+    for comment in one.comments:
+        # Lines after the first are set in further than any line of the report begins.
+        told = textwrap.wrap(
+            clean(f"{comment.name}: {comment.text}", 900), paint.width - 8, break_long_words=False,
+            break_on_hyphens=False,
+        )
+        lines += [f"      {paint.signs['way']} {told[0]}", *(f"        {line}" for line in told[1:])]
+    if not one.comments[-1].calls_it:
+        place = "the error is here" if one.kind in ERRORS else "this is the place"
+        lines[-1] += f"   {paint.signs['here']} {paint('bold', place)}"
     return lines
 
 
@@ -435,6 +454,7 @@ def found_as_json(answer: Answer) -> str:
                     **_record(one.about), "findings": [finding.fingerprint for finding in one.findings],
                     "called_from": [asdict(call) for call in one.called_from],
                     "called_from_more": one.called_from_more,
+                    "comments": [asdict(comment) for comment in one.comments],
                 }
                 for one in answer.found
             ],

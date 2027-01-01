@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .base import LanguagePack
+from .csharp import CSharpPack
 from .html import HtmlPack
 from .java import JavaPack
 from .javascript import JavaScriptPack
@@ -14,7 +15,7 @@ from .twig import TwigPack
 from .typescript import TypeScriptPack
 
 PACKS: tuple[LanguagePack, ...] = (
-    PythonPack(), PhpPack(), JavaScriptPack(), TypeScriptPack(), JavaPack(), TwigPack(), HtmlPack(),
+    PythonPack(), PhpPack(), JavaScriptPack(), TypeScriptPack(), JavaPack(), CSharpPack(), TwigPack(), HtmlPack(),
     SveltePack(), ShellPack(),
 )
 

@@ -43,13 +43,15 @@ CODE_NAME = re.compile(r"(?i)(status|code|id|errno|type|kind|key|name|field|path
 
 BLOCKS = {
     "block", "statement_block", "compound_statement", "program", "module", "colon_block", "constructor_body",
-    "switch_case", "switch_default", "switch_block_statement_group", "case_statement", "default_statement",
+    "switch_case", "switch_default", "switch_section", "switch_block_statement_group", "case_statement",
+    "default_statement", "compilation_unit",
 }
 PLAIN_BLOCKS = {"block", "statement_block", "compound_statement"}
 # What stands between an assignment and its block when the assignment is always made.
 PLAIN = {
     "expression_statement", "lexical_declaration", "variable_declaration", "local_variable_declaration",
-    "export_statement", "with_statement", "synchronized_statement", "assignment", "assignment_expression",
+    "export_statement", "with_statement", "synchronized_statement", "local_declaration_statement",
+    "global_statement", "using_statement", "lock_statement", "assignment", "assignment_expression",
 }
 TRIES = {"try_statement", "try_with_resources_statement"}
 CATCHES = {"except_clause", "except_group_clause", "catch_clause"}
@@ -228,7 +230,8 @@ class Follower:
         self.written: dict[tuple[str, str, int | None], list[int]] = defaultdict(list)
         for place, (function, owner) in self.names.functions.items():
             if owner is not None:
-                self.written[owner, function.name, function.arity].append(place)
+                for count in function.counts:
+                    self.written[owner, function.name, count].append(place)
         # What each of them gives back, once that was asked. None while it is being looked for.
         self.given_back: dict[int, Found | None] = {}
 
@@ -344,6 +347,9 @@ class Follower:
                 if found is not None:
                     return found
         of = self.pack.owner_name(owner, above)
+        if not owner and self.pack.finds_by == "using":
+            # No constant stands outside a class there, so it is one of a parent or of another part of this class.
+            of = self.pack.class_around(above)
         if owner and of == owner and (home := self.home(owner, above)) is not None and home[0] != self.facts.root.id:
             # A variable or a parameter, whatever else has that name.
             return unknown()
@@ -631,11 +637,14 @@ class Follower:
 
     def _export_returned(self) -> None:
         """Keeps what each function gives back for the other files, when it is a text."""
-        asked = set(self.links.asked)
+        asked, done = set(self.links.asked), {}
         for (owner, name, _), places in self.written.items():
             if len(places) != 1 or owner.startswith(INSIDE) or places[0] not in self.names.returned:
                 continue
             key = owner, name + CALLED
+            if done.setdefault(key, places[0]) == places[0] and key in self.links.texts:
+                # The same one, which can be called in more than one way.
+                continue
             if key in self.links.texts:
                 # Two of one name that differ in what they are given.
                 self.links.texts[key] = (), False
@@ -789,17 +798,18 @@ class Follower:
         function, owner = self.names.functions.get(home, (None, None))
         if function is None or owner is None or name not in function.positions or not held.report.listed:
             return
-        steps = self.links.steps.setdefault((owner, function.name, function.arity), [])
         report = held.report
         step = Step(
             self.rules.path, report.line, function.name, " ".join(report.source[:MAX_TEXT].split())[:MAX_NAME],
             report.leads_to, "" if report.leads_to else report.goes_to,
         )
-        if len(steps) < MAX_TEXTS and step not in steps:
-            steps.append(step)
-        self.links.passed_on.add(
-            PassedOn(
-                owner, function.name, function.arity, function.positions[name], name.lstrip("$"),
-                held.report.goes_to, held.rule.has_cause,
+        for count in function.counts:
+            steps = self.links.steps.setdefault((owner, function.name, count), [])
+            if len(steps) < MAX_TEXTS and step not in steps:
+                steps.append(step)
+            self.links.passed_on.add(
+                PassedOn(
+                    owner, function.name, count, function.positions[name], name.lstrip("$"),
+                    held.report.goes_to, held.rule.has_cause,
+                )
             )
-        )

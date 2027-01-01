@@ -1,0 +1,176 @@
+"""What a search tells of the comments in the code."""
+
+import json
+
+import pytest
+
+from error_message_scanner.cli import main
+from error_message_scanner.comments import MOST_KEPT, what_it_says
+
+
+def put(folder, files):
+    for name, code in files.items():
+        file = folder / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(code)
+
+
+def told(capsys, folder, wanted="The order was not paid", *more, code=0):
+    assert main([str(folder), "--find", wanted, "--format", "json", *more]) == code
+    return json.loads(capsys.readouterr().out)["found"][0]["comments"]
+
+
+@pytest.mark.parametrize("comment, said", [
+    ("/** Pays the order. */", "Pays the order."),
+    ("/**\n * Pays the order.\n *\n * Nothing is sent before\n * that.\n * @param int $id\n *   The order.\n */",
+     "Pays the order. Nothing is sent before that."),
+    ("// Pays the order\n// and sends it", "Pays the order and sends it."),
+    ("# Pays the order", "Pays the order."),
+    ("/// <summary>\n/// Pays the <see cref=\"T:Shop.Order\"/> &amp; sends it.\n/// </summary>\n"
+     "/// <param name=\"id\">x</param>",
+     "Pays the Shop.Order & sends it."),
+    ("/** Pays the {@link Order} <p>and <b>sends</b> it. @return yes */", "Pays the Order and sends it."),
+    ("/** Takes: <ul><li>cash<li>cards</ul> */", "Takes: - cash - cards."),
+    ("/** Pays the order.\n * <pre>\n * pay(12);\n * </pre>\n */", "Pays the order."),
+    # These say nothing.
+    ("/** {@inheritdoc} */", ""),
+    ("/// <inheritdoc/>", ""),
+    ("/** Pay. */", ""),
+    ("/** Constructs a new Bank object. */", ""),
+    ("/** @param int $id The order. */", ""),
+    ("// ------------------", ""),
+    ("// eslint-disable-next-line no-empty", ""),
+    ("// phpcs:ignore Drupal.Commenting", ""),
+    ("/* Copyright 2020 Somebody */", ""),
+    ("// pay(12);\n// send();", ""),
+    ("/**/", ""),
+])
+def test_the_words_of_a_comment(comment, said):
+    assert what_it_says(comment, ("pay", "Bank")) == said
+
+
+def test_a_long_comment_ends_with_a_sentence_or_a_word():
+    text = what_it_says("# " + "The order is paid first. " * 100, ("f",))
+    assert text.endswith("first. ...") and len(text) <= MOST_KEPT + 4
+    assert what_it_says("# " + "order " * 200, ("f",)).endswith("order ...")
+
+
+CODE = {
+    "a.py": 'class Bank:\n    """Talks to the bank."""\n\n    def pay(self):\n        """Sends the money."""\n'
+            '        raise OSError("The order was not paid")\n',
+    "a.php": "<?php\n/** Talks to the bank. */\nclass Bank {\n  /**\n   * Sends the money.\n   */\n  #[Once]\n"
+             "  function pay() { throw new Exception('The order was not paid'); }\n}\n",
+    "a.js": "// Talks to the bank\nexport class Bank {\n  /** Sends the money. */\n"
+            "  async pay() { throw new Error('The order was not paid'); }\n}\n",
+    "a.ts": "/** Talks to the bank. */\n@Injectable()\nexport class Bank {\n  // Sends the money\n  @once()\n"
+            "  pay(): void { throw new Error('The order was not paid'); }\n}\n",
+    "a.java": "/** Talks to the bank. */\n@Service\nclass Bank {\n  /** Sends the money. */\n  @Override\n"
+              "  void pay() { throw new IOException(\"The order was not paid\"); }\n}\n",
+    "a.cs": "/// <summary>Talks to the bank.</summary>\nclass Bank {\n  /// <summary>\n  /// Sends the money.\n"
+            "  /// </summary>\n  [Once]\n  void Pay() { throw new IOException(\"The order was not paid\"); }\n}\n",
+}
+
+
+@pytest.mark.parametrize("name", CODE)
+def test_each_language(tmp_path, capsys, name):
+    put(tmp_path, {name: CODE[name]})
+    found = told(capsys, tmp_path)
+    assert [(one["kind"], one["name"].lower(), one["text"], one["calls_it"]) for one in found] == [
+        ("class", "bank", "Talks to the bank.", False), ("function", "pay", "Sends the money.", False),
+    ]
+    assert {one["path"] for one in found} == {name} and {one["folder"] for one in found} == {str(tmp_path)}
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.js", "// Sends the money\nexport const pay = async () => { throw new Error('The order was not paid'); }\n"),
+    ("a.sh", "# Sends the money\npay() {\n  echo 'The order was not paid' >&2\n  exit 1\n}\n"),
+    ("a.twig", "<p>{{ a }}</p>\n<script>\n// Sends the money\nfunction pay() {\n"
+               "  throw new Error('The order was not paid'); }\n</script>\n"),
+    *((name, "<script>\n// Sends the money\nfunction pay() { throw new Error('The order was not paid'); }\n</script>\n")
+      for name in ("a.html", "a.svelte")),
+])
+def test_a_function_alone(tmp_path, capsys, name, code):
+    put(tmp_path, {name: code})
+    one, = told(capsys, tmp_path)
+    assert (one["name"], one["text"]) == ("pay", "Sends the money.")
+    assert one["line"] == code[: code.index("Sends")].count("\n") + 1
+
+
+CALLED = {
+    "pay.py": 'def pay():\n    """Sends the money."""\n    raise OSError("The order was not paid")\n',
+    "cart.py": 'class Cart:\n    """Holds what somebody buys."""\n    def done(self):\n        """Ends the sale."""\n'
+               "        pay()\n",
+}
+
+
+def test_the_code_that_calls_it_comes_first(tmp_path, capsys):
+    put(tmp_path, CALLED)
+    assert [(one["text"], one["calls_it"]) for one in told(capsys, tmp_path)] == [
+        ("Holds what somebody buys.", True), ("Ends the sale.", True), ("Sends the money.", False),
+    ]
+    main([str(tmp_path), "--find", "The order was not paid"])
+    shown = capsys.readouterr().out
+    part = shown.split("What was happening, from the comments in the code:\n")[1].split("\n\n")[0]
+    assert part.splitlines() == [
+        "      \u2022 Cart: Holds what somebody buys.", "      \u2022 done: Ends the sale.",
+        "      \u2022 pay: Sends the money.   \u2190 the error is here",
+    ]
+
+
+def test_a_class_that_both_are_in_is_said_once_and_first(tmp_path, capsys):
+    put(tmp_path, {"a.py": 'class Cart:\n    """Holds what somebody buys."""\n    def done(self):\n'
+                           '        """Ends the sale."""\n        self.pay()\n    def pay(self):\n'
+                           '        """Sends the money."""\n        raise OSError("The order was not paid")\n'})
+    assert [one["name"] for one in told(capsys, tmp_path)] == ["Cart", "done", "pay"]
+
+
+def test_a_test_that_calls_it_tells_nothing(tmp_path, capsys):
+    test = 'def test_it():\n    """Looks at it."""\n    pay()\n'
+    put(tmp_path, {"pay.py": CALLED["pay.py"], "tests/test_pay.py": test})
+    assert [one["name"] for one in told(capsys, tmp_path)] == ["pay"]
+
+
+def test_without_a_comment_the_part_is_not_shown(tmp_path, capsys):
+    put(tmp_path, {"a.js": "// Not about the next one\n\n"
+                           "function pay() { throw new Error('The order was not paid'); }\n"
+                           "let a = 1; // beside\nfunction other() { throw new Error('The cart is not there'); }\n"})
+    assert told(capsys, tmp_path) == [] and told(capsys, tmp_path, "The cart is not there") == []
+    main([str(tmp_path), "--find", "The order was not paid"])
+    assert "What was happening" not in capsys.readouterr().out
+
+
+def test_a_scan_does_not_show_them(tmp_path, capsys):
+    put(tmp_path, CALLED)
+    main([str(tmp_path), "--all-messages"])
+    assert "Sends the money" not in capsys.readouterr().out
+
+
+def test_the_answer_is_the_same_from_what_was_kept(tmp_path, capsys):
+    put(tmp_path / "code", CALLED)
+    keep = ["--cache", str(tmp_path / "kept")]
+    first = told(capsys, tmp_path / "code", "The order was not paid", *keep)
+    assert first and told(capsys, tmp_path / "code", "The order was not paid", *keep) == first
+
+
+def test_a_place_in_a_log(tmp_path, capsys):
+    put(tmp_path, CALLED)
+    main([str(tmp_path), "--find-at", "cart.py:5", "--format", "json"])
+    one, = json.loads(capsys.readouterr().out)["found"]
+    assert [comment["name"] for comment in one["comments"]] == ["Cart", "done"]
+    main([str(tmp_path), "--find-at", "cart.py:5"])
+    assert "Ends the sale.   \u2190 this is the place" in capsys.readouterr().out
+
+
+def test_a_comment_cannot_write_a_line_of_the_report(tmp_path, capsys):
+    made = "Hello \x1b[31m there.\n * ::error::x\n * \u2501\u2501 The whole search " + "\u2501 " * 90
+    put(tmp_path, {"a.js": f"/**\n * {made}\n */\n"
+                           "function pay() { throw new Error('The order was not paid'); }\n"})
+    main([str(tmp_path), "--find", "The order was not paid"])
+    shown = capsys.readouterr().out
+    assert "\x1b" not in shown and shown.count("\n\u2501\u2501 The whole search") == 1
+    assert not [line for line in shown.splitlines() if line.lstrip().startswith("::error")]
+
+
+def test_comments_made_to_keep_it_busy_are_quick():
+    for odd in ("<", "<a ", "{@link ", "<pre>", "*", "/", "```", "<summary>", " @", "&", "A", "\n", "- ", "'''"):
+        assert len(what_it_says("/** " + odd * 300_000, ("f",))) <= MOST_KEPT + 4

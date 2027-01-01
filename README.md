@@ -32,6 +32,7 @@ open for discussion.
 | JavaScript | `console`, `alert`, promises, RxJS `catchError`, Express, page text set in a `catch` |
 | TypeScript | All that JavaScript has, in `.ts` and `.tsx` |
 | Java | SLF4J, Log4j, `java.util.logging`, Spring, Android `Log` and `Toast` |
+| C# | `ILogger`, Serilog, NLog, log4net, ASP.NET results, `ModelState`, `MessageBox`, `[Required(ErrorMessage = …)]` |
 | Twig | Translated text, error boxes, `ignore missing`, JavaScript in a `<script>` |
 | HTML | Error boxes and scripts, also in pages with Jinja or Django marks |
 | Svelte | Scripts, functions in the markup, error boxes, `{:catch}` blocks |
@@ -53,6 +54,10 @@ A shell script has no catch. There the scanner looks for a command whose error t
 nothing checks, and for a test that ends the script without a word. A script that runs another command and stops when
 it fails is left alone, because that command has said what went wrong. Zsh is not read.
 
+In C#, a `catch` that returns `false` in a method called `TryX`, and an empty one for an `OperationCanceledException`,
+are left alone, as both are the usual way to say so. Razor pages (`.cshtml` and `.razor`) are not read, and texts kept in
+a `.resx` file are listed as not judged.
+
 A few correct lines are newer than the parsers, such as `export type * from './a'` in TypeScript. A file with one is
 still read and is named as read only in part. `--allow-partial` accepts it.
 
@@ -62,7 +67,6 @@ The list stays open, and languages are added one at a time. These come next, in 
 
 | Language | Why it is not simply like the others |
 |---|---|
-| C# | Exceptions as in Java, `ILogger` and ASP.NET |
 | C++ | Exceptions, and results that are left unread |
 | C | No exceptions: `perror`, `errno`, and results that are left unread |
 | Objective-C | `NSError` and `@catch` |
@@ -238,22 +242,26 @@ You have a line from a log, or a message that somebody saw on a screen. Give it 
 
     ━━ Looked for: RuntimeError: Order 12 was not paid ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1 place ━━
 
-    ── shop/pay.py ─────────────────────────────────────────────────────────────────────────── line 5 ──
+    ── shop/pay.py ─────────────────────────────────────────────────────────────────────────── line 6 ──
 
       An error message that fits
 
-          5 │ fail(f"Order {order} was not paid")
+          6 │ fail(f"Order {order} was not paid")
 
         The text: Order {order} was not paid
         It is in the function pay.
         Who gets it: another part of the program, which can show it or log it.
 
         How it gets there:
-          • shop/pay.py, line 5: fail(f"Order {order} was not paid")
+          • shop/pay.py, line 6: fail(f"Order {order} was not paid")
           • shop/errors.py, line 2: raise RuntimeError(text)
 
         The function may be called from:
-          • shop/cart.py, line 5, in checkout
+          • shop/cart.py, line 6, in checkout
+
+        What was happening, from the comments in the code:
+          • checkout: Pays the order and then empties the cart.
+          • pay: Asks the bank for the money.   ← the error is here
 
 Give the whole line or any part of it. The values in it, such as `12` here, can be anything. After that comes what is
 wrong with the message and how to fix it, as in the report of a scan.
@@ -265,6 +273,10 @@ wrong with the message and how to fix it, as in the report of a scan.
 - Several folders can be given, such as `src vendor/acme`, to look in the code of others as well.
 - Texts that are not reported as an error are found too and come after the error messages. So does a text in a test.
 - The callers are matched by the name of the function, so some can belong to another function of that name.
+
+- What was happening is told in the words of the code itself: the comment above the function and above its class, and
+  those of up to two places that call it. A comment that only repeats a name is left out, a long one is cut, and
+  nothing is made up. Without a comment that part is not shown. Only a search shows it, and a comment can be out of date.
 
 The exit code is 0 when everything was read, also when nothing was found, and 2 when it was not.
 
@@ -420,6 +432,7 @@ An item of `found` has the keys of an entry in `messages`, and also:
 | `looked_for` | Which of the things looked for this is, counted from 0. |
 | `folder` | The folder given, which `path` starts from. |
 | `called_from`, `called_from_more` | Where its function may be called: `folder`, `path`, `line`, `function`, and how many more there are. |
+| `comments` | What the comments say, in the order things happen: `kind` (`class` or `function`), its `name`, the `text`, `folder`, `path`, `line`, and `calls_it`, which is true for code that calls the function. |
 
 ## Development
 

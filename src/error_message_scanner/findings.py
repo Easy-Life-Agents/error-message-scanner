@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import Counter
 from dataclasses import replace
 
@@ -10,7 +11,7 @@ from .languages.follow import GIVEN_BY_CALLER, JUDGED_THERE, TWO_PLACES, WRITTEN
 from .model import CALLER, GOOD, NOT_JUDGED, PROBLEM, FileFacts, Finding, Function, Handler, MessageEntry, Report
 from .scoring import POINTS, can_judge, missing_points, shows_raw_error
 from .suggested import better_message, message_for_catch
-from .words import left_out, lost_cause, shown_to_a_person, silent_catch, switched_off
+from .words import left_out, lost_cause, shown_to_a_person, silent_catch, switched_off, thrown_again
 
 GENERIC_EXCEPTIONS = {"Exception", "BaseException", "RuntimeError", "ValueError", "TypeError", "ErrorException"}
 GENERIC_ERRORS = GENERIC_EXCEPTIONS | {
@@ -20,9 +21,14 @@ IN_A_VARIABLE = "Its text comes from a variable or another call, so it cannot be
 NOT_READ = {IN_A_VARIABLE, GIVEN_BY_CALLER, WRITTEN_BY_CLASS}
 ACCEPTED = "A comment in the code gives a reason for it."
 
+# `throw e;` in C#, where `throw;` keeps the place the error began.
+THROWN_AGAIN = re.compile(r"throw\s+\w+\s*;?")
+
 # The most of a message that is repeated in a report.
 MAX_SHOWN = 2000
 # Languages whose plainest error is called Error and not Exception.
+# The plainest errors of a language beside those that others have as well.
+ALSO_GENERIC = {"C#": {"ApplicationException", "SystemException", "InvalidOperationException"}}
 NAMES_ERRORS = {"JavaScript", "TypeScript", "Java", "Twig", "HTML", "Svelte"}
 
 
@@ -70,11 +76,13 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
         elif not any(r.has_cause for r in handler.reports):
             problem, suggestion = lost_cause(language, handler.caught, handler.source)
             for line, source in handler.unchained:
+                again = language == "C#" and THROWN_AGAIN.fullmatch(source)
+                said, how = thrown_again(language, source) if again else (problem, suggestion)
                 add(
                     "lost-cause",
                     # Python only drops the cause when told to with `from None`.
-                    "medium" if language == "Python" else "high",
-                    line, source, handler.function, problem, suggestion=suggestion, goes_to=CALLER,
+                    "medium" if language == "Python" or again else "high",
+                    line, source, handler.function, said, suggestion=how, goes_to=CALLER,
                 )
 
     for hidden in facts.suppressions:
@@ -88,6 +96,7 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
     elsewhere: dict[int, str] = {}
     dropped = {(f.line, f.source): f for f in findings if f.rule == "lost-cause"}
     generic = GENERIC_ERRORS if language in NAMES_ERRORS else GENERIC_EXCEPTIONS
+    generic = generic | ALSO_GENERIC.get(language, set())
     for report in facts.reports:
         written_path, written_line = report.written or ("", None)
         placed = {"written_path": written_path or path, "written_line": written_line} if written_line else {}

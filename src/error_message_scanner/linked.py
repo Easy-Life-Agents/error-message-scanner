@@ -28,7 +28,7 @@ CALLED = "()"
 # What stands before the place of a function that is written inside another one.
 INSIDE = "@"
 # What joins the words of a namespace, in the languages where a file says its own.
-SIGNS = {"namespace": "\\", "package": "."}
+SIGNS = {"namespace": "\\", "package": ".", "using": "."}
 CLASS_WORD = re.compile(r"[A-Z]\w*")
 # A short name for the folder with the code, such as `@/lib/errors`.
 ALIAS = re.compile(r"^(?:[@~#]/|\$(?=lib/))")
@@ -130,6 +130,8 @@ class Links:
     functions: Counter[tuple[str, str, int | None]] = field(default_factory=Counter)
     # Each class with those it extends. None for a name used for two of them.
     classes: dict[str, tuple[str, ...] | None] = field(default_factory=dict)
+    # Those of them that say that other files hold a part of them too.
+    parts: set[str] = field(default_factory=set)
     # The texts a constant or a property can hold, and whether those are all of them.
     texts: dict[tuple[str, str], tuple[tuple[Written, ...], bool]] = field(default_factory=dict)
     # Classes of errors that write their own text, with its line.
@@ -165,8 +167,8 @@ class Known:
     a library that was not scanned, or that two files define, ends the search.
 
     `finds_by` says how a file names another: by its `path` with dots, as a
-    `module` where a single word is a library, or by the `namespace` or the
-    `package` written in it. `above` is the folder that was scanned.
+    `module` where a single word is a library, by the `namespace` or the
+    `package` written in it, or by those it says are in `using`. `above` is the folder that was scanned.
     """
 
     def __init__(self, finds_by: str = "path", above: str = "") -> None:
@@ -261,6 +263,8 @@ class Known:
         sign, links = SIGNS[self.finds_by], self._files.get(path)
         if links is None:
             return None
+        if self.finds_by == "using":
+            return self._in_use(table, name, links)
         head, _, rest = name.partition(sign)
         plain = False
         if not head:
@@ -280,6 +284,36 @@ class Known:
             # A class inside another one.
             found = table.within(without_classes(module), last)
         return self._one(found, last)
+
+    def _in_use(self, table: Table, name: str, links: Links) -> tuple[str, str] | None:
+        """The same where a file names whole namespaces: first its own and those around it, then the others."""
+        head, _, rest = name.partition(".")
+        if head in links.imports:
+            name = ".".join(part for part in (*links.imports[head], rest) if part)
+        before, _, last = name.rpartition(".")
+        words = links.module.split(".") if links.module else []
+        self._spend(len(words) + len(links.stars))
+        for end in range(len(words), -1, -1):
+            found = table.within(".".join(part for part in (*words[:end], before) if part), last)
+            if found:
+                return self._whole(table, found, last) or self._one(found, last)
+        found = [path for star in links.stars for path in table.within(f"{star}.{before}".rstrip("."), last)]
+        return self._whole(table, found, last) or self._one(list(dict.fromkeys(found)), last)
+
+    def _whole(self, table: Table, found: list[str], name: str) -> tuple[str, str] | None:
+        """One of the files that hold a part of the same class."""
+        same = table is self._classes and all(name in self._files[path].parts for path in found)
+        return (found[0], name) if same and len({self._files[path].module for path in found}) == 1 else None
+
+    def _parts(self, found: tuple[str, str]) -> list[tuple[str, str]]:
+        """A class with the other files that hold a part of it."""
+        home, name = found
+        links = self._files[home]
+        if name not in links.parts:
+            return [found]
+        others = [path for path in self._classes.within(links.module, name) if path != home]
+        self._spend(len(others))
+        return [found, *((path, name) for path in others if name in self._files[path].parts)]
 
     def _one(self, found: Sequence[str], name: str) -> tuple[str, str] | None:
         """The only file found. With more than one, nobody can say here which is meant."""
@@ -383,11 +417,14 @@ class Known:
         for _ in range(MAX_PARENTS):
             if found is None:
                 return
-            yield found
-            parents = self._files[found[0]].classes[found[1]]
+            parts = self._parts(found)
+            yield from parts
+            # Only one part of a class has to name the one it extends.
+            above = ((home, self._files[home].classes[name]) for home, name in parts)
+            home, parents = next(((home, known) for home, known in above if known), ("", ()))
             if len(parents) != 1:
                 return
-            found = self._home(parents[0], found[0])
+            found = self._home(parents[0], home)
 
     # What it stands for.
 

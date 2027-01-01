@@ -67,9 +67,12 @@ def test_the_search_in_the_readme_is_what_the_program_shows(tmp_path, capsys, mo
     shop.mkdir()
     (shop / "errors.py").write_text("def fail(text):\n    raise RuntimeError(text)\n")
     (shop / "pay.py").write_text(
-        'from errors import fail\n\n\ndef pay(order):\n    fail(f"Order {order} was not paid")\n'
+        'from errors import fail\n\n\ndef pay(order):\n    """Asks the bank for the money."""\n'
+        '    fail(f"Order {order} was not paid")\n'
     )
-    (shop / "cart.py").write_text("from pay import pay\n\n\ndef checkout():\n    pay(12)\n")
+    (shop / "cart.py").write_text(
+        'from pay import pay\n\n\ndef checkout():\n    """Pays the order and then empties the cart."""\n    pay(12)\n'
+    )
     monkeypatch.chdir(tmp_path)
     main(["shop", "--find", "RuntimeError: Order 12 was not paid"])
     shown = capsys.readouterr().out

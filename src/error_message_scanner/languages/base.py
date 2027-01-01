@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 
 from tree_sitter import Language, Node, Parser
 
+from ..comments import what_it_says
 from ..linked import INSIDE, MAX_STARS, Key
 from ..model import (
     CALLER,
@@ -22,6 +23,7 @@ from ..model import (
     Message,
     Report,
     Suppression,
+    Told,
 )
 from ..rules import CallRule, Rules
 from .follow import OWN, TWO_PLACES, Follower, Held, Names, Valued, class_name, text_of
@@ -40,6 +42,9 @@ MAX_STEPS = 60
 MAX_TESTS = 3
 MAX_TEST = 300
 ELSE = "else_clause"
+DECORATOR, DECORATED = "decorator", "decorated_definition"
+# Lines of remarks that are read as one comment.
+MAX_REMARKS = 60
 ELSE_IF = frozenset({"else_if_clause", "elif_clause"})
 # Names kept for one caught error.
 MAX_NAMES = 200
@@ -58,19 +63,27 @@ NAMED_LEVELS = {
     "exception": "error", "warning": "warning", "warn": "warning", "addError": "error", "addWarning": "warning",
     "setError": "error", "setErrorByName": "error", "form_set_error": "error", "logException": "error",
     "watchdog_exception": "error",
+    "LogCritical": "critical", "LogError": "error", "LogWarning": "warning",
+    "Fatal": "critical", "Error": "error", "Warning": "warning", "Warn": "warning",
+    "FatalFormat": "critical", "ErrorFormat": "error", "WarnFormat": "warning",
+    "TraceError": "error", "TraceWarning": "warning",
     "severe": "error", "e": "error", "w": "warning", "wtf": "critical",
 }
 GIVEN_LEVEL = re.compile(
     r"\b(?:E_USER_|WATCHDOG_|LOG_|TYPE_|(?:Rfc)?LogLevel::|logging\.|Level\.)(SEVERE|EMERGENCY|EMERG|ALERT|CRITICAL|CRIT|ERROR|ERR|WARNING)\b|"
+    r"\bLogLevel\.(Critical|Fatal|Error|Warning|Warn)\b|"
     r"^['\"](error|warning)['\"]$"
 )
 QUIET_LEVEL = re.compile(
+    r"\bLogLevel\.(Information|Info|Debug|Trace|None)\b|"
     r"\b(?:WATCHDOG_|LOG_|(?:Rfc)?LogLevel::|logging\.|Level\.)"
     r"(NOTICE|INFO|DEBUG|CONFIG|FINE|FINER|FINEST|TRACE)\b"
 )
 PLACEHOLDER = re.compile(r"[@%:][A-Za-z_]\w+|\{\{\s*\w+\s*\}\}")
 BARE_NAME = re.compile(r"[a-z_$][\w$.]*")
-SHORT_LEVELS = {"severe": "error", "emerg": "emergency", "crit": "critical", "err": "error"}
+SHORT_LEVELS = {
+    "fatal": "critical", "warn": "warning", "severe": "error", "emerg": "emergency", "crit": "critical", "err": "error",
+}
 
 
 def level_of(name: str, arguments: Arguments) -> str | None:
@@ -79,7 +92,7 @@ def level_of(name: str, arguments: Arguments) -> str | None:
     for node in (*arguments.positional, *arguments.named.values()):
         found = GIVEN_LEVEL.search(text_of(node)) if node.end_byte - node.start_byte < 100 else None
         if found:
-            level = (found.group(1) or found.group(2)).lower()
+            level = next(filter(None, found.groups())).lower()
             return SHORT_LEVELS.get(level, level)
     return None
 
@@ -153,6 +166,7 @@ NOWHERE = Above(None, None)
 RETURN = "return_statement"
 # A function that is one expression, whose value it gives back.
 SHORT = "arrow_function"
+ARROW = "arrow_expression_clause"
 BLOCK = {"statement_block", "compound_statement"}
 JOINS = {"binary_expression", "binary_operator"}
 OWNER = re.compile(r"\\?[A-Za-z_][\w\\]*")
@@ -161,6 +175,28 @@ CLASS = re.compile(r"[\w$.\\]+")
 EMPTY = {"''", '""', "``", "null", "None", "NULL", "undefined", "false", "False", "FALSE", "nil"}
 MAX_EMPTY = 12
 TEXT_KEYWORD = re.compile(r"(?i)^(msg|message|text|reason|detail|details|description|error)$")
+
+
+def _above(node: Node, comments: list[Node], ends: dict[int, int]) -> tuple[str, int]:
+    """The comment that ends right above a function or a class, and its first line. Lines of remarks are one comment."""
+    # What decorates it stands between the two.
+    first = node.parent if node.parent is not None and node.parent.type == DECORATED else node
+    while first.prev_named_sibling is not None and first.prev_named_sibling.type == DECORATOR:
+        first = first.prev_named_sibling
+    row = first.start_point[0]
+    place = ends.get(row - 1)
+    if place is None:
+        place = ends.get(row)
+        if place is None or comments[place].start_byte > first.start_byte:
+            return "", 0
+    lines = [comments[place]]
+    if not text_of(lines[0]).startswith("/*"):
+        while len(lines) < MAX_REMARKS:
+            before = ends.get(lines[-1].start_point[0] - 1)
+            if before is None or text_of(comments[before]).startswith("/*"):
+                break
+            lines.append(comments[before])
+    return "\n".join(text_of(one).rstrip("\n") for one in reversed(lines)), line_of(lines[-1])
 
 
 class LanguagePack:
@@ -186,6 +222,8 @@ class LanguagePack:
     finds_by = "path"
     spread_types: frozenset[str] = frozenset()
     joined_by = "."
+    # Functions that are one expression, and give back what that is.
+    short_types: frozenset[str] = frozenset({SHORT})
     nesting_types = frozenset({"arguments", "argument_list", "assignment", "assignment_expression"})
 
     def __init__(self) -> None:
@@ -209,6 +247,10 @@ class LanguagePack:
     def parameters(self, node: Node) -> tuple[list[str], dict[str, int | None], int | None]:
         """All names a function is given, where a caller puts those it can, and how many when that tells it apart."""
         return [], {}, None
+
+    def counts(self, node: Node, arity: int | None) -> tuple[int | None, ...]:
+        """How many arguments a call to the function at `node` can have, where that tells functions apart."""
+        return (arity,)
 
     def note(self, node: Node, state: State) -> None:
         """Records the names that `node` gives a value to, the classes and what is imported."""
@@ -289,6 +331,7 @@ class LanguagePack:
         # An explicit stack: generated code can nest deeper than Python's own limit.
         stack: list[tuple[Node, Above | None, Function | None, Handler | None]] = [(tree.root_node, None, None, None)]
         comments: list[tuple[Node, Handler | None]] = []
+        told: list[tuple[Node, Above | None]] = []
         while stack and not facts.full:
             node, above, function, handler = stack.pop()
             if node.type in self.comment_types:
@@ -296,6 +339,10 @@ class LanguagePack:
                 continue
             if node.type in self.function_types:
                 function = self.read_function(node, above) or function
+            if rules.told_at and node.type in self.told_types and any(
+                line_of(node) <= line <= node.end_point[0] + 1 for line in rules.told_at
+            ):
+                told.append((node, above))
             if node.type in self.scope_types:
                 self._note_function(node, function if node.type in self.function_types else None, above, facts)
             if self.is_handler(node, above) and facts.has_room(node.end_byte - node.start_byte):
@@ -306,7 +353,7 @@ class LanguagePack:
             if node.type in self.noted_types:
                 self.note(node, state)
             self.visit(node, state)
-            if node.type == RETURN or (above is not None and above.node.type == SHORT):
+            if node.type == RETURN or (above is not None and above.node.type in self.short_types):
                 self._note_returned(node, above, facts)
             if rules.search is not None:
                 self._look_for(node, state)
@@ -330,6 +377,8 @@ class LanguagePack:
                 here = Above(node, above, nested, owner, scope, home)
                 stack.extend((child, here, function, handler) for child in reversed(node.children))
         self._read_comments(comments, source, facts)
+        if told:
+            self._tell(told, [node for node, _ in comments], source, facts)
         Follower(self, facts, rules).run()
         return facts
 
@@ -385,20 +434,25 @@ class LanguagePack:
         # A function without a name leaves the one around it in place.
         if function is None or not function.name or function.node_id is not None:
             return
-        function.node_id, function.positions, function.arity = node.id, positions, arity
+        function.node_id, function.positions = node.id, positions
+        function.counts = self.counts(node, arity)
         owner = self.function_owner(node, above)
         facts.names.functions[node.id] = function, owner
         if owner and owner.startswith(INSIDE) and node.child_by_field_name("name") is not None:
             facts.names.declare(above.node, function.name)
             facts.names.local.setdefault((above.node.id, function.name), owner)
-        if owner is not None and facts.links.has_room(owner, function.name):
-            facts.links.functions[owner, function.name, arity] += 1
+        for count in function.counts if owner is not None else ():
+            if facts.links.has_room(owner, function.name):
+                facts.links.functions[owner, function.name, count] += 1
 
     def _note_returned(self, node: Node, above: Above | None, facts: FileFacts) -> None:
         """Notes the value that a function gives back. A short one, such as `() => text`, is that value itself."""
         scope = above.scope if above is not None else None
         if node.type == RETURN:
             value = next((c for c in node.named_children if c.type not in self.comment_types), None)
+        elif above.node.type == ARROW:
+            # It stands in a method, or in a property, which is no function.
+            value = node if node.is_named and above.above is not None and above.above.node == scope else None
         else:
             body = above.node.child_by_field_name("body")
             value = node if node == body and node.type not in BLOCK else None
@@ -440,6 +494,39 @@ class LanguagePack:
             facts.accepted.add(last + 1 if alone else start)
             if handler is not None and (handler.empty or (alone and start < handler.first_statement)):
                 handler.accepted = True
+
+    @property
+    def told_types(self) -> frozenset[str]:
+        return self.function_types | self.class_types
+
+    def docstring(self, node: Node) -> Node | None:
+        """The text inside a function or a class that stands for the comment above it."""
+        return None
+
+    def _tell(
+        self, asked: list[tuple[Node, Above | None]], comments: list[Node], source: bytes, facts: FileFacts
+    ) -> None:
+        """Notes what is written about these functions and classes, in the comment right above each one."""
+        ends = {
+            # Some end with the line break after them.
+            node.end_point[0] - (node.end_point[1] == 0): place for place, node in enumerate(comments)
+            if not source[max(0, node.start_byte - node.start_point[1]) : node.start_byte][:MAX_INDENT].strip()
+        }
+        for node, above in asked:
+            in_class = node.type in self.class_types
+            if in_class:
+                name, owner = text_of(node.child_by_field_name("name")), ""
+            else:
+                function = self.read_function(node, above)
+                name, owner = function.name if function is not None else "", class_name(above)
+            if not name:
+                continue
+            inside = self.docstring(node)
+            written, line = (text_of(inside), line_of(inside)) if inside is not None else _above(node, comments, ends)
+            text = what_it_says(written, (name, owner), inside is not None) if written else ""
+            if text and facts.has_room(len(text)):
+                kind = "class" if in_class else "function"
+                facts.told.append(Told(line_of(node), node.end_point[0] + 1, kind, name, text, line))
 
     def values_in(self, node: Node) -> list[str]:
         """The source of each value in an argument, taking lists apart."""
@@ -521,7 +608,8 @@ class State:
             return
         if known is not None and not known.may_pass(name, self.rules.path):
             return
-        meant = self.pack.meant(self.facts, self.above, receiver, name, len(arguments.positional))
+        given = len(arguments.positional) + len(arguments.named)
+        meant = self.pack.meant(self.facts, self.above, receiver, name, given)
         if meant is None:
             return
         owner, arity = meant
@@ -631,8 +719,10 @@ class State:
                 extras = [n for n in arguments.positional if n.start_byte > picked.end_byte]
                 beside = self.pack.telling_values(extras)
                 message.values += beside
+            elif rule.names_item:
+                message.values += self.pack.telling_values([n for n in arguments.positional if n != picked])
         if rule.placeholders and message is not None:
-            message.values += PLACEHOLDER.findall(message.literal)
+            message.values += self.pack.placeholders(message.literal)
         level = None if rule.goes_to == CALLER else level_of(re.split(r"->|::|\.", call)[-1], arguments)
         silent = level is None and (rule.needs_level or (rule.goes_to == LOG and is_quiet(arguments)))
         cause = has_cause or rule.has_cause or mentions(arguments.source, self.error_names())

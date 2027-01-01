@@ -93,7 +93,7 @@ ABSENT = (
     r"(?:null|none|undefined|false|''|\"\")\s*===?\s*{name}(?![\w$])",
 )
 CAUGHT = re.compile(r"\$?(e|ex|exc|err|error|exception|throwable|t)", re.IGNORECASE)
-ITS_TEXT = {"PHP": "->getMessage()", "Twig": "", "Java": ".getMessage()", "Python": "", "Shell": ""}
+ITS_TEXT = {"PHP": "->getMessage()", "Twig": "", "Java": ".getMessage()", "C#": ".Message", "Python": "", "Shell": ""}
 
 # Words that give a reason and do not say what it is about.
 BARE_REASON = frozenset("allowed empty exist exists expired found missing required supported valid".split())

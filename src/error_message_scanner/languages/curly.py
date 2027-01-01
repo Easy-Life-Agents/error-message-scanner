@@ -1,4 +1,4 @@
-"""What JavaScript and Java share: errors are objects made with `new` and thrown."""
+"""What JavaScript, Java and C# share: errors are objects made with `new` and thrown."""
 
 from __future__ import annotations
 
@@ -21,9 +21,10 @@ from .base import (
     text_of,
 )
 
+THROWS = {"throw_statement", "throw_expression"}
 ERROR_TYPE = re.compile(r"(Error|Exception|Throwable|Failure)$")
 # A catch that says a whole sentence has told somebody, whatever it was handed to.
-SENTENCE = re.compile(r"[\"'`]+\s*[A-Z][^\s]*\s+\S+\s+\S")
+SENTENCE = re.compile(r"[$@]*[\"'`]+\s*[A-Z][^\s]*\s+\S+\s+\S")
 # The name of a translated text, such as `errors.save_failed`, and not the text.
 TEXT_NAME = re.compile(r"[^\s._{]*[._{]\S*")
 # Handing one of these to a call clears a message and tells nobody anything.
@@ -34,6 +35,7 @@ class CurlyPack(LanguagePack):
     call_type = ""
     created_type = ""
     identifier_types: frozenset[str] = frozenset({"identifier"})
+    error_type = ERROR_TYPE
     # What may stand around an expression without changing it.
     wrapping_types: frozenset[str] = frozenset({"parenthesized_expression"})
 
@@ -44,6 +46,10 @@ class CurlyPack(LanguagePack):
     def split(self, node: Node) -> tuple[str, str]:
         """The text before a call's name, and the name."""
         raise NotImplementedError
+
+    def split_here(self, node: Node, state: State) -> tuple[str, str]:
+        """The same where what is around the call tells more."""
+        return self.split(node)
 
     def created_type_of(self, node: Node) -> str:
         """The class that `new` makes one of, with what stands before it."""
@@ -59,7 +65,7 @@ class CurlyPack(LanguagePack):
         if node.type == self.call_type:
             self.visit_call(node, state)
         elif node.type == "throw_statement":
-            self._visit_throw(node, state)
+            self.visit_throw(node, state)
         elif node.type == self.created_type:
             self._visit_created(node, state)
         elif node.type in ("variable_declarator", "assignment_expression", "augmented_assignment_expression"):
@@ -100,7 +106,7 @@ class CurlyPack(LanguagePack):
             state.note_assignment(text_of(left), text_of(right))
 
     def visit_call(self, node: Node, state: State) -> None:
-        receiver, name = self.split(node)
+        receiver, name = self.split_here(node, state)
         state.note_call(node, name)
         arguments = self.arguments(node.child_by_field_name("arguments"))
         rule = state.rules.find_call(receiver, name, arguments)
@@ -122,7 +128,7 @@ class CurlyPack(LanguagePack):
         if told:
             state.note_error_use()
 
-    def _visit_throw(self, node: Node, state: State) -> None:
+    def visit_throw(self, node: Node, state: State) -> None:
         state.note_raise()
         thrown = next((c for c in node.named_children if c.type not in self.comment_types), None)
         while thrown is not None and thrown.type in self.wrapping_types and thrown.named_children:
@@ -144,11 +150,11 @@ class CurlyPack(LanguagePack):
     def _visit_created(self, node: Node, state: State) -> None:
         """An error made here and thrown or handed on later."""
         parent = next((n for n in state.around() if n.type not in self.wrapping_types), None)
-        if parent is None or parent.type == "throw_statement" or not ERROR_TYPE.search(self.created_name(node)):
+        if parent is None or parent.type in THROWS or not self.error_type.search(self.created_name(node)):
             return
         state.note_raise()
         # One kept in a variable may be given its cause on a later line.
-        handed_on = parent.type in ("arguments", "argument_list")
+        handed_on = parent.type in ("arguments", "argument_list", "argument")
         if handed_on and not mentions(text_of(node), state.error_names()):
             state.note_unchained(node)
         self._report_created(node, node, "new", state)

@@ -23,7 +23,7 @@ from .findings import find
 from .kept import Kept
 from .languages import BY_EXTENSION, PACKS
 from .linked import Known, Links, PassedOn, Step, TooMuchWork, Written
-from .model import NOT_JUDGED, Call, Filled, Finding, MessageEntry, PlainText
+from .model import NOT_JUDGED, Call, Filled, Finding, MessageEntry, PlainText, Told
 from .rules import load_rules
 from .search import LEAST_WORDS_PLAIN, MOST, PLACE, Hit, Search
 from .ways import Ways
@@ -36,14 +36,14 @@ SKIPPED_FOLDERS = {
 PACKAGE_NAMES = {"build", "contrib", "dist", "env", "vendor"}
 # Code this version has no pack for. Named in the report, never passed over.
 UNCHECKED = {
-    ".vue": "Vue", ".kt": "Kotlin", ".cs": "C#", ".go": "Go",
+    ".vue": "Vue", ".kt": "Kotlin", ".go": "Go",
     ".rb": "Ruby", ".rs": "Rust", ".swift": "Swift", ".c": "C", ".h": "C", ".cc": "C++", ".cpp": "C++",
     ".hpp": "C++", ".scala": "Scala", ".pl": "Perl", ".ps1": "PowerShell",
     ".dart": "Dart", ".lua": "Lua", ".groovy": "Groovy",
     ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".clj": "Clojure", ".fs": "F#", ".vb": "Visual Basic",
     ".m": "Objective-C", ".mm": "Objective-C", ".r": "R", ".jl": "Julia", ".pyx": "Cython",
     ".zsh": "Zsh", ".psm1": "PowerShell", ".bat": "Batch", ".cmd": "Batch", ".sql": "SQL", ".asp": "ASP",
-    ".aspx": "ASP.NET", ".cshtml": "Razor", ".jsp": "JSP", ".cfm": "ColdFusion",
+    ".aspx": "ASP.NET", ".cshtml": "Razor", ".razor": "Razor", ".jsp": "JSP", ".cfm": "ColdFusion",
 }
 UNKNOWN = "unknown"
 # Programs named on the first line of a script.
@@ -112,6 +112,8 @@ class FileResult:
     # Each line looked for in it, after its place in the list of what is looked for.
     wanted: list[tuple[int, int]] = field(default_factory=list)
     calls: list[Call] = field(default_factory=list)
+    # What the comments say about the functions and classes around the lines asked about.
+    told: list[Told] = field(default_factory=list)
     # How often each name asked about seems to be called, before the file is taken apart.
     named: Counter = field(default_factory=Counter)
     # True when there was no room for every text, which then are not kept for another search.
@@ -540,6 +542,27 @@ def callers(
     Without `apart` a file is not taken apart, and only `named` is known.
     """
     return _each(partial(_calls_in, names=names, apart=apart), jobs, _workers(None), True, until)
+
+
+def _told_in(job: Job, lines: dict[str, frozenset[int]]) -> FileResult:
+    """What is written in one file about the functions and classes around these lines."""
+    full, shown, _, language, _ = job
+    try:
+        pack = BY_NAME[language]
+        rules = replace(_rules((pack.rule_pack,)), path=shown, told_at=lines[shown])
+        facts = pack.read(read_file(full, MAX_BYTES, links=False), rules, Path(shown).suffix.lower())
+        return FileResult(shown, language, told=facts.told)
+    except OSError as error:
+        return FileResult(shown, problem=f"{shown}: could not be read ({error.strerror})")
+    except Exception as error:  # noqa: BLE001 - one odd file must not end the search, and it is named
+        return FileResult(shown, problem=f"{shown}: could not be checked ({type(error).__name__}: {error})")
+
+
+def comments(
+    jobs: list[Job], lines: dict[str, frozenset[int]], until: float | None = None
+) -> Iterator[FileResult]:
+    """Each file that `lines` names, with the comments about what is around those lines. Read in other processes."""
+    return _each(partial(_told_in, lines=lines), [job for job in jobs if job[1] in lines], _workers(None), True, until)
 
 
 def _workers(jobs: int | None) -> int:

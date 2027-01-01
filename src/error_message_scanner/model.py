@@ -79,8 +79,8 @@ class Function:
     parameters: list[str]
     # Where a caller puts each one, for those that have a place of their own.
     positions: dict[str, int | None] = field(default_factory=dict)
-    # How many it has, where two functions of one name are told apart by that.
-    arity: int | None = None
+    # How many a call can give it, where two functions of one name are told apart by that.
+    counts: tuple[int | None, ...] = (None,)
     node_id: int | None = None
 
     def __post_init__(self) -> None:
@@ -245,6 +245,19 @@ class Call:
 
 
 @dataclass
+class Told:
+    """What the comment above a function or a class says. `first` to `last` are the lines of its code."""
+
+    first: int
+    last: int
+    kind: str
+    name: str
+    text: str
+    # Where the comment begins.
+    line: int
+
+
+@dataclass
 class FileFacts:
     handlers: list[Handler] = field(default_factory=list)
     reports: list[Report] = field(default_factory=list)
@@ -268,6 +281,7 @@ class FileFacts:
     # Only filled when somebody looks for a text or a place.
     texts: list[PlainText] = field(default_factory=list)
     calls: list[Call] = field(default_factory=list)
+    told: list[Told] = field(default_factory=list)
     # The innermost function around each line looked for.
     around: dict[int, str] = field(default_factory=dict)
     # How long all those texts are, and whether there was room for them.

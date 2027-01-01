@@ -34,9 +34,10 @@ LEFT_OUT = {
 KEEP_IN_LOG = "Write the text of the error in the log, so that it is not lost."
 EXAMPLE = "Could not save invoice 412: the database is locked. Try again in a minute."
 SIGNS = {"Python": "# {}", "Shell": "# {}", "PHP": "// {}", "JavaScript": "// {}", "TypeScript": "// {}",
-         "Java": "// {}", "Twig": "{{# {} #}}"}
+         "Java": "// {}", "C#": "// {}", "Twig": "{{# {} #}}"}
 # What a catch looks like that gives the error a name.
-NAMED = {"PHP": ("$e", "catch (\\Exception $e)"), "Java": ("e", "catch (Exception e)")}
+NAMED = {"PHP": ("$e", "catch (\\Exception $e)"), "Java": ("e", "catch (Exception e)"),
+         "C#": ("e", "catch (Exception e)")}
 NAME = re.compile(r"\$?[^\W\d]\w{0,39}")
 
 
@@ -83,6 +84,7 @@ def lost_cause(language: str, caught: str, source: str) -> tuple[str, str]:
         "PHP": f"{first}Then give it to the new one as its `previous` argument, for example: "
         f"new ...($message, previous: {name})",
         "Java": f"{first}Then give it to the new one as its cause, for example: new ...(message, {name})",
+        "C#": f"{first}Then give it to the new one as its inner error, for example: new ...(message, {name})",
     }.get(
         language,
         f"{first}Then give it to the new one as its cause, for example: new Error(message, {{ cause: {name} }})",
@@ -93,6 +95,14 @@ def lost_cause(language: str, caught: str, source: str) -> tuple[str, str]:
         "A new error is raised here and the first one is thrown away. Whoever reads the new one cannot see what really "
         "went wrong.",
         f"{keep}\n{on_purpose(language, source)}",
+    )
+
+
+def thrown_again(language: str, source: str) -> tuple[str, str]:
+    return (
+        "The error is raised again in a way that loses the place where it began. Whoever reads it is sent to this "
+        "line, and not to the line that failed.",
+        f"Write `throw;` without the name, which keeps that place.\n{on_purpose(language, source)}",
     )
 
 
