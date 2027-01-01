@@ -178,7 +178,7 @@ def test_unsupported_languages_are_named(tmp_path, capsys):
     (tmp_path / "a.py").write_text("x = 1\n")
     for number in range(7):
         (tmp_path / f"{number}.rb").write_text("x")
-    (tmp_path / "A.kt").write_text("x")
+    (tmp_path / "A.swift").write_text("x")
     (tmp_path / "odd").write_text("#!/opt/bin/strange\n")
     (tmp_path / "tool").write_text("#!/usr/bin/env -S bash -e\n")
     (tmp_path / "logo.png").write_bytes(b"\x89PNG\r\n")
@@ -188,12 +188,12 @@ def test_unsupported_languages_are_named(tmp_path, capsys):
     assert [(entry["name"], entry["files"]) for entry in shown["languages"]] == [("Python", 1), ("Shell", 1)]
     found = {entry["name"]: entry for entry in shown["languages_not_supported"]}
     assert {name: entry["files"] for name, entry in found.items()} == {
-        "Ruby": 7, "Kotlin": 1, "unknown": 1,
+        "Ruby": 7, "Swift": 1, "unknown": 1,
     }
     assert len(found["Ruby"]["examples"]) == 5
     _, text = run(capsys, tmp_path)
     assert "Not checked: 7 Ruby files. This scanner does not read Ruby yet." in text
-    assert "Not checked: 1 Kotlin file. This scanner does not read Kotlin yet." in text
+    assert "Not checked: 1 Swift file. This scanner does not read Swift yet." in text
 
 
 def test_scripts_with_no_extension_are_read(tmp_path):

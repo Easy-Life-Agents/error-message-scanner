@@ -202,3 +202,13 @@ def test_a_function_in_go(tmp_path, capsys):
     put(tmp_path, {"shop.go": code})
     found = told(capsys, tmp_path)
     assert [(one["kind"], one["name"], one["text"]) for one in found] == [("function", "Pay", "Pay sends the money.")]
+
+
+def test_a_function_in_kotlin(tmp_path, capsys):
+    code = "/** Sells things. */\nclass Shop {\n  /**\n   * Sends the money.\n   * @param id the order\n   */\n" \
+           '  @Synchronized\n  fun pay(id: Int) {\n    error("The order was not paid")\n  }\n}\n'
+    put(tmp_path, {"Shop.kt": code})
+    found = told(capsys, tmp_path)
+    assert [(one["kind"], one["name"], one["text"]) for one in found] == [
+        ("class", "Shop", "Sells things."), ("function", "pay", "Sends the money."),
+    ]

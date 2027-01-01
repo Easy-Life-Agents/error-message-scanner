@@ -120,6 +120,7 @@ def test_a_comment_as_the_report_writes_it_is_accepted():
         "C++": ("a.cpp", "void f() { try { g(); } catch (const std::exception& e) { COMMENT\n} }\n"),
         "C": ("a.c", "void f(void) { chdir(path); COMMENT\n}\n"),
         "Objective-C": ("a.m", "void f(void) { @try { [a b]; } @catch (NSException *e) { COMMENT\n} }\n"),
+        "Kotlin": ("a.kt", "fun f() { try { g() } catch (e: Exception) { COMMENT\n} }\n"),
         "Go": ("a.go", "package a\nfunc f() { if err != nil { COMMENT\n} }\n"),
         "Twig": ("a.twig", "{% include 'a.twig' ignore missing %} COMMENT\n"),
     }

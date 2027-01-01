@@ -32,6 +32,7 @@ open for discussion.
 | JavaScript | `console`, `alert`, promises, RxJS `catchError`, Express, page text set in a `catch` |
 | TypeScript | All that JavaScript has, in `.ts` and `.tsx` |
 | Java | SLF4J, Log4j, `java.util.logging`, Spring, Android `Log` and `Toast` |
+| Kotlin | `require`, `check` and `error`, `runCatching`, coroutines and Flow, kotlin-logging, Android `Log`, Timber, Ktor and Spring answers |
 | C# | `ILogger`, Serilog, NLog, log4net, ASP.NET results, `ModelState`, `MessageBox`, `[Required(ErrorMessage = …)]` |
 | C++ | `std::cerr`, `spdlog`, glog and Abseil `LOG(ERROR)`, Qt, Boost, `fprintf(stderr, …)`, `MessageBox`, a `std::error_code` nobody reads |
 | C | `fprintf(stderr, …)`, `perror`, `err` and `warn`, `syslog`, GLib, Linux `pr_err` and `dev_err`, errors of Python, Lua, PHP and PostgreSQL extensions, results nobody reads, `exit(1)` with no message |
@@ -62,6 +63,13 @@ In C#, a `catch` that returns `false` in a method called `TryX`, and an empty on
 are left alone, as both are the usual way to say so. Razor pages (`.cshtml` and `.razor`) are not read, and texts kept in
 a `.resx` file are listed as not judged.
 
+In Kotlin, a block that is given an error counts as a `catch`: `.onFailure { }`, `.catch { }` of a Flow, `getOrElse { }` after
+`runCatching`, and `CoroutineExceptionHandler { }`. `runCatching { }` keeps the error until somebody asks for it, so one
+whose result nobody reads is named, and so is `getOrNull()` right after it. An empty `catch` for a
+`CancellationException`, or for an error that is called `expected`, is left alone. So is a function such as `readOrNull`,
+which says by its name that it gives no reason. Texts kept in Android's `strings.xml`, or in a
+Java class of the same project, are listed as not judged.
+
 C has no exceptions. There the scanner looks for a call such as `write`, `rename` or `chdir` whose result nobody reads, and
 for `exit(1)` with no message after a test that says nothing itself. `(void)write(…)` is the usual way to say that it is
 meant, and is left alone, and so are calls that only tidy up, such as `close`. A macro that hands its text to one of these
@@ -89,9 +97,8 @@ enough is named as read only in part: what it does find there is still worth rea
 that is a tenth to a half of the files. Where an `#if` cuts a statement in two, only its first part is read. A `catch` with
 such a macro in it is never called silent.
 
-A few correct lines are newer than the parsers, such as `export type * from './a'` in TypeScript and
-`new("text")` in Go. A file with one is
-still read and is named as read only in part. `--allow-partial` accepts it.
+A few correct lines are not known to the parsers, such as `export type * from './a'` in TypeScript,
+`new("text")` in Go and `listOf<Int>("a")` in some places in Kotlin. A file with one is still read and is named as read only in part. `--allow-partial` accepts it.
 
 ### Next
 
@@ -99,10 +106,10 @@ The list stays open, and languages are added one at a time. These come next, in 
 
 | Language | Why it is not simply like the others |
 |---|---|
-| Kotlin | Exceptions as in Java, and `runCatching` |
 | Vue | Scripts and a template in one file, as in Svelte |
+| Ruby | `rescue` at the end of a line, and blocks |
 
-After those come Ruby, Rust, Swift and PowerShell. A language you need sooner is worth an
+After those come Rust, Swift and PowerShell. A language you need sooner is worth an
 [issue](https://github.com/Easy-Life-Agents/error-message-scanner/issues), and
 [CONTRIBUTING.md](CONTRIBUTING.md#add-a-language) says how to add one.
 

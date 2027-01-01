@@ -55,6 +55,17 @@ class CurlyPack(LanguagePack):
         """The class that `new` makes one of, with what stands before it."""
         raise NotImplementedError
 
+    def is_created(self, node: Node) -> bool:
+        return node.type == self.created_type
+
+    def given(self, node: Node) -> Arguments:
+        """What a call is given."""
+        return self.arguments(node.child_by_field_name("arguments"))
+
+    def source_of(self, node: Node) -> str:
+        """The code in which the name of an error is looked for."""
+        return text_of(node)
+
     def created_name(self, node: Node) -> str:
         return self.created_type_of(node).rsplit(".", 1)[-1]
 
@@ -66,7 +77,7 @@ class CurlyPack(LanguagePack):
             self.visit_call(node, state)
         elif node.type == "throw_statement":
             self.visit_throw(node, state)
-        elif node.type == self.created_type:
+        elif self.is_created(node):
             self._visit_created(node, state)
         elif node.type in ("variable_declarator", "assignment_expression", "augmented_assignment_expression"):
             left = node.child_by_field_name("name") or node.child_by_field_name("left")
@@ -108,7 +119,7 @@ class CurlyPack(LanguagePack):
     def visit_call(self, node: Node, state: State) -> None:
         receiver, name = self.split_here(node, state)
         state.note_call(node, name)
-        arguments = self.arguments(node.child_by_field_name("arguments"))
+        arguments = self.given(node)
         rule = state.rules.find_call(receiver, name, arguments)
         if rule is not None:
             self.note_told(arguments, rule, state)
@@ -138,11 +149,11 @@ class CurlyPack(LanguagePack):
         told = thrown.type in self.string_types or thrown.type == "binary_expression"
         if not told and thrown.type not in (self.created_type, self.call_type, "ternary_expression"):
             return
-        if not mentions(text_of(thrown), state.error_names()):
+        if not mentions(self.source_of(thrown), state.error_names()):
             state.note_unchained(node)
         if told:
             state.report(node, "throw", RAISED, Arguments([thrown], {}, text_of(thrown)), False)
-        elif thrown.type == self.created_type:
+        elif self.is_created(thrown):
             self._report_created(node, thrown, "throw", state)
         else:
             state.report(node, "throw", RAISED_UNREAD, Arguments([], {}, text_of(thrown)), False)
@@ -154,14 +165,14 @@ class CurlyPack(LanguagePack):
             return
         state.note_raise()
         # One kept in a variable may be given its cause on a later line.
-        handed_on = parent.type in ("arguments", "argument_list", "argument")
-        if handed_on and not mentions(text_of(node), state.error_names()):
+        handed_on = parent.type in ("arguments", "argument_list", "argument", "value_argument")
+        if handed_on and not mentions(self.source_of(node), state.error_names()):
             state.note_unchained(node)
         self._report_created(node, node, "new", state)
 
     def _report_created(self, node: Node, created: Node, verb: str, state: State) -> None:
         name = self.created_name(created)
-        arguments = self.arguments(created.child_by_field_name("arguments"))
+        arguments = self.given(created)
         state.report(
             node, f"{verb} {name}", state.rules.find_exception(name) or RAISED, arguments, False,
             made_by=self.created_type_of(created),
@@ -169,7 +180,7 @@ class CurlyPack(LanguagePack):
 
     def report_parent_message(self, node: Node, state: State) -> None:
         """An error class hands its text to the class it extends."""
-        arguments = self.arguments(node.child_by_field_name("arguments"))
+        arguments = self.given(node)
         if any(self.holds_text(a, state.rules) for a in arguments.positional):
             state.writes_error(node)
             state.report(node, "super", PARENT_MESSAGE, arguments, False)
@@ -200,7 +211,7 @@ class CurlyPack(LanguagePack):
     def called(self, node: Node) -> tuple[str, str, int] | None:
         if node.type != self.call_type:
             return None
-        return *self.split(node), len(self.arguments(node.child_by_field_name("arguments")).positional)
+        return *self.split(node), len(self.given(node).positional)
 
     def choices(self, node: Node, rules: Rules) -> tuple[list[Node], list[str]] | None:
         if node.type in self.wrapping_types and node.named_children:
@@ -210,7 +221,7 @@ class CurlyPack(LanguagePack):
         if node.type == "binary_expression" and text_of(node.child_by_field_name("operator")) in ("||", "??"):
             return [node.child_by_field_name("left"), node.child_by_field_name("right")], []
         at = rules.wrappers.get(self.split(node)[1]) if node.type == self.call_type else None
-        given = self.arguments(node.child_by_field_name("arguments")).positional if at is not None else []
+        given = self.given(node).positional if at is not None else []
         # One that holds text and was not read is the name of a translated text.
         if at is None or len(given) <= at or any(self.holds_text(a, rules) for a in given):
             return None
@@ -236,7 +247,7 @@ class CurlyPack(LanguagePack):
             message.add_value(text_of(node))
 
     def _add_wrapped(self, node: Node, message: Message, rules: Rules, depth: int) -> None:
-        given = self.arguments(node.child_by_field_name("arguments")).positional
+        given = self.given(node).positional
         at = rules.wrappers[self.split(node)[1]]
         at = next((i for i in range(at, len(given)) if self.holds_text(given[i], rules, depth + 1)), None)
         if at is None:

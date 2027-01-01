@@ -163,7 +163,7 @@ class Above:
 
 
 NOWHERE = Above(None, None)
-RETURN = "return_statement"
+RETURNS = {"return_statement", "return_expression"}
 # A function that is one expression, whose value it gives back.
 SHORT = "arrow_function"
 ARROW = "arrow_expression_clause"
@@ -277,6 +277,10 @@ class LanguagePack:
         """True when what is inside `node` cannot use a name from outside it."""
         return False
 
+    def test_of(self, node: Node) -> tuple[Node | None, Node | None]:
+        """What has to hold for the code in `node` to run, and the part of it that runs when that does not."""
+        return node.child_by_field_name("condition"), node.child_by_field_name("alternative")
+
     def is_nothing(self, node: Node) -> bool:
         return node.end_byte - node.start_byte < MAX_EMPTY and text_of(node) in EMPTY
 
@@ -371,7 +375,7 @@ class LanguagePack:
             if node.type in self.noted_types:
                 self.note(node, state)
             self.visit(node, state)
-            if node.type == RETURN or (above is not None and above.node.type in self.short_types):
+            if node.type in RETURNS or (above is not None and above.node.type in self.short_types):
                 self._note_returned(node, above, facts)
             if rules.search is not None:
                 self._look_for(node, state)
@@ -467,7 +471,7 @@ class LanguagePack:
     def _note_returned(self, node: Node, above: Above | None, facts: FileFacts) -> None:
         """Notes the value that a function gives back. A short one, such as `() => text`, is that value itself."""
         scope = above.scope if above is not None else None
-        if node.type == RETURN:
+        if node.type in RETURNS:
             value = next((c for c in node.named_children if c.type not in self.comment_types), None)
         elif above.node.type == ARROW:
             # It stands in a method, or in a property, which is no function.
@@ -671,7 +675,7 @@ class State:
             if node.type == ELSE:
                 in_else = True
             else:
-                test, other = node.child_by_field_name("condition"), node.child_by_field_name("alternative")
+                test, other = self.pack.test_of(node)
                 if test is not None:
                     in_else = in_else or (other is not None and other.start_byte == inner)
                     if not in_else and test.start_byte != inner and test.end_byte - test.start_byte <= MAX_TEST:

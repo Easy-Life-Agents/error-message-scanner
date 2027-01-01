@@ -36,7 +36,7 @@ SKIPPED_FOLDERS = {
 PACKAGE_NAMES = {"build", "contrib", "dist", "env", "vendor"}
 # Code this version has no pack for. Named in the report, never passed over.
 UNCHECKED = {
-    ".vue": "Vue", ".kt": "Kotlin", ".go": "Go",
+    ".vue": "Vue", ".go": "Go",
     ".rb": "Ruby", ".rs": "Rust", ".swift": "Swift",
     ".scala": "Scala", ".pl": "Perl", ".ps1": "PowerShell",
     ".dart": "Dart", ".lua": "Lua", ".groovy": "Groovy",

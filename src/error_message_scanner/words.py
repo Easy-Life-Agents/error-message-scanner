@@ -35,10 +35,11 @@ KEEP_IN_LOG = "Write the text of the error in the log, so that it is not lost."
 EXAMPLE = "Could not save invoice 412: the database is locked. Try again in a minute."
 SIGNS = {"Python": "# {}", "Shell": "# {}", "PHP": "// {}", "JavaScript": "// {}", "TypeScript": "// {}",
          "Java": "// {}", "C#": "// {}", "C++": "// {}", "C": "/* {} */",
-         "Objective-C": "// {}", "Go": "// {}",
+         "Objective-C": "// {}", "Go": "// {}", "Kotlin": "// {}",
          "Twig": "{{# {} #}}"}
 # What a catch looks like that gives the error a name.
 NAMED = {"PHP": ("$e", "catch (\\Exception $e)"), "Java": ("e", "catch (Exception e)"),
+         "Kotlin": ("e", "catch (e: Exception)"),
          "C#": ("e", "catch (Exception e)"), "C++": ("e", "catch (const std::exception& e)"),
          "Objective-C": ("exception", "@catch (NSException *exception)")}
 NAME = re.compile(r"\$?[^\W\d]\w{0,39}")
@@ -87,6 +88,7 @@ def lost_cause(language: str, caught: str, source: str) -> tuple[str, str]:
         "PHP": f"{first}Then give it to the new one as its `previous` argument, for example: "
         f"new ...($message, previous: {name})",
         "Java": f"{first}Then give it to the new one as its cause, for example: new ...(message, {name})",
+        "Kotlin": f"{first}Then give it to the new one as its cause, for example: ...(message, {name})",
         "C#": f"{first}Then give it to the new one as its inner error, for example: new ...(message, {name})",
         "C++": f"{first}Put `{name}.what()` in the text of the new one, or raise it with "
         "`std::throw_with_nested(...)`, which keeps the first error as well.",
@@ -161,6 +163,16 @@ ERROR_OF_CALL_NOT_READ = (
     "This call gives back an error when it fails, and nothing looks at it. If it fails, nobody is told.",
     "Test it with `if err := ...; err != nil`, and hand it on or write in the log what failed.\n"
     f"{on_purpose('Go')}",
+)
+NOBODY_ASKS = (
+    "`runCatching` keeps the error, and nobody asks for it here. If this fails, nobody is told.",
+    "Add `.onFailure { ... }` and write in the log what failed, or use `.getOrThrow()` to raise it again.\n"
+    f"{on_purpose('Kotlin')}",
+)
+REASON_LEFT_OUT = (
+    "This takes the value and leaves out why there is none. If it fails, nobody is told.",
+    "Put `.onFailure { ... }` before it and write in the log what failed.\n"
+    f"{on_purpose('Kotlin')}",
 )
 PANIC_STOPPED = (
     "This stops a panic, and nothing looks at what it was about. If the program breaks here, nobody is told.",

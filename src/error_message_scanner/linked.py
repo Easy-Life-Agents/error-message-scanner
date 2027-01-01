@@ -316,6 +316,10 @@ class Known:
         if not found and self.finds_by == "package":
             # A class inside another one.
             found = table.within(without_classes(module), last)
+            if not found and plain:
+                # `import shop.texts.*`
+                self._spend(len(links.stars))
+                found = list(dict.fromkeys(path for star in links.stars for path in table.within(star, last)))
         return self._one(found, last)
 
     def _in_use(self, table: Table, name: str, links: Links) -> tuple[str, str] | None:
@@ -548,7 +552,8 @@ class Known:
 
     def _outside(self, table: Table, owner: str, name: str, path: str) -> tuple[str, str] | None:
         """A function or a constant that stands in no class: `owner` is then a module or a namespace."""
-        if self.finds_by == "include":
+        if self.finds_by in ("include", "package"):
+            # In Java everything stands in a class, and in Kotlin it need not.
             return self._find(table, name if owner.endswith(OR_OUTSIDE) else f"{owner}.{name}", path)
         if self.finds_by == "folder":
             return self._find(table, f"{owner}.{name}", path)

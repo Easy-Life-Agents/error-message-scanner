@@ -62,6 +62,12 @@ WORDS_OF = {
         "final abstract extends implements interface enum record class import package this super instanceof throws "
         "synchronized native transient volatile",
     ),
+    "Kotlin": (
+        "if else for while do when break continue return throw try catch finally",
+        "null true false val var fun class object interface enum data sealed companion package import this super is as "
+        "in out by constructor init get set private protected internal public open abstract final override lateinit "
+        "const inline suspend operator infix vararg typealias annotation reified tailrec external expect actual where",
+    ),
     "C#": (
         f"{CURLY_CONTROL} foreach goto yield await when",
         "new null true false void int uint long ulong short ushort byte sbyte char decimal double float bool string "
@@ -142,6 +148,7 @@ CODE = {
         r"(?P<function>(?:(?<=[|&;(]\s)|(?<=\n)|(?<![\s\S]))[^\W\d][\w.-]*(?![\w.=-]))", r"(?P<word>[\w./-]+)",
     ),
     "Java": CURLY,
+    "Kotlin": CURLY,
     "C#": CURLY,
     "C++": CURLY,
     "C": CURLY,

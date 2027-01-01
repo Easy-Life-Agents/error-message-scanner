@@ -33,7 +33,7 @@ ALSO_GENERIC = {"C#": {"ApplicationException", "SystemException", "InvalidOperat
                 "Objective-C": {"NSError", "NSException"},
                 "Go": {"error"}}
 TO_ERRORS = {"C": "`stderr`", "Go": "`os.Stderr`"}
-NAMES_ERRORS = {"JavaScript", "TypeScript", "Java", "Twig", "HTML", "Svelte"}
+NAMES_ERRORS = {"JavaScript", "TypeScript", "Java", "Kotlin", "Twig", "HTML", "Svelte"}
 
 
 def _is_silent(handler: Handler) -> bool:

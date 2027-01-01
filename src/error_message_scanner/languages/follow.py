@@ -44,7 +44,7 @@ CODE_NAME = re.compile(r"(?i)(status|code|id|errno|type|kind|key|name|field|path
 BLOCKS = {
     "block", "statement_block", "compound_statement", "program", "module", "colon_block", "constructor_body",
     "switch_case", "switch_default", "switch_section", "switch_block_statement_group", "case_statement",
-    "default_statement", "compilation_unit", "translation_unit", "statement_list", "source_file",
+    "default_statement", "compilation_unit", "translation_unit", "statement_list", "source_file", "lambda_literal",
 }
 PLAIN_BLOCKS = {"block", "statement_block", "compound_statement", "statement_list"}
 # What stands between an assignment and its block when the assignment is always made.
@@ -54,15 +54,17 @@ PLAIN = {
     "global_statement", "using_statement", "lock_statement", "assignment", "assignment_expression",
     "var_declaration", "const_declaration", "var_spec_list",
 }
-TRIES = {"try_statement", "try_with_resources_statement"}
-CATCHES = {"except_clause", "except_group_clause", "catch_clause"}
+TRIES = {"try_statement", "try_with_resources_statement", "try_expression"}
+CATCHES = {"except_clause", "except_group_clause", "catch_clause", "catch_block"}
+IFS = {"if_statement", "if_expression"}
 # The first thing done in one of these is always done.
 BEGUN = TRIES | {"do_statement"}
 SWITCHES = {
     "switch_body", "switch_block", "expression_switch_statement", "type_switch_statement", "select_statement",
+    "when_expression",
 }
 # A case that ends by itself, without a word for it.
-CASES = {"switch_rule", "expression_case", "type_case", "default_case", "communication_case"}
+CASES = {"switch_rule", "expression_case", "type_case", "default_case", "communication_case", "when_entry"}
 # What stands before a name that belongs to the class the code is in.
 # Among how many of its first parts the name of such a class is looked for.
 FIRST_WORDS = 12
@@ -75,7 +77,9 @@ LOOPS = {
     "for_statement", "while_statement", "do_statement", "for_in_statement", "enhanced_for_statement",
     "foreach_statement", "for_range_loop",
 }
-LEAVES = {"return_statement", "raise_statement", "throw_statement", "throw_expression", "exit_statement"}
+LEAVES = {
+    "return_statement", "raise_statement", "throw_statement", "throw_expression", "exit_statement", "return_expression",
+}
 JUMPS = {"break_statement", "continue_statement"}
 ENDS_CASE = LEAVES | JUMPS
 # Blocks inside each other that are looked into for the last statement.
@@ -458,7 +462,7 @@ class Follower:
             if before and meets.type in BLOCKS and self._is_plain(between, one):
                 always = max(always, one.node.start_byte)
             other = path[meets.id]
-            if before and meets.type in BLOCKS and side.type == "if_statement" and self._settles(side, sets):
+            if before and meets.type in BLOCKS and side.type in IFS and self._settles(side, sets):
                 always = max(always, side.start_byte)
             direct = before and not self._apart(meets, side, other, between)
             may.append((one, direct, self._loop_around(meets, above, scope, home)))
@@ -505,7 +509,7 @@ class Follower:
 
     def _apart(self, meets: Node, side: Node, other: Node, between: list[Node]) -> bool:
         """True when the code that sets the name never goes on to the code that uses it."""
-        if meets.type == "if_statement" and side != other:
+        if meets.type in IFS and side != other:
             condition = meets.child_by_field_name("condition")
             if condition not in (side, other):
                 return True
@@ -571,6 +575,18 @@ class Follower:
         while waiting:
             node = waiting.pop()
             self.look()
+            if node.type == "if_expression":
+                # Kotlin gives its branches no names.
+                test, other = self.pack.test_of(node)
+                aside = (test, other)
+                parts = [c for c in self._parts(node) if c not in aside and c.type not in self.pack.comment_types]
+                branches += parts[:1]
+                if other is not None and other.type == "if_expression":
+                    waiting.append(other)
+                elif other is not None:
+                    ends_in_else = True
+                    branches.append(other)
+                continue
             first = node.child_by_field_name("consequence") or node.child_by_field_name("body")
             if first is not None and node.type != "else_clause":
                 branches.append(first)
@@ -591,7 +607,7 @@ class Follower:
             or any(self._sets_always(one, branch) for one in sets)
             or (
                 depth < MAX_STEPS_DEEP and branch.type in PLAIN_BLOCKS
-                and any(c.type == "if_statement" and self._settles(c, sets, depth + 1) for c in self._parts(branch))
+                and any(c.type in IFS and self._settles(c, sets, depth + 1) for c in self._parts(branch))
             )
             for branch in branches
         )
