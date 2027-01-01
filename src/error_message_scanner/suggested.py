@@ -78,6 +78,7 @@ TEXTS = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"|`[^`]*`")
 # A value by itself: not a call, not a part of an object, and not what a call is made on.
 PLAIN = {
     "PHP": re.compile(r"(?<![\w$:>])\$[a-zA-Z_]\w*(?!\w|\s*(?:->|\?->|\[|::|\())"),
+    "Ruby": re.compile(r"(?<![\w$.?@:])[a-z_]\w*(?![\w?!]|\s*(?:&?\.|\[|\(|:(?!:)))"),
     "": re.compile(r"(?<![\w$.?])[a-z_$][\w$]*(?![\w$]|\s*(?:\.|\?\.|\[|\())"),
 }
 # A text of three words or more inside a value.
@@ -91,13 +92,15 @@ ABSENT = (
     r"(?:!|\bnot\s+|\bempty\(\s*|\bis_null\(\s*|!\s*isset\(\s*){name}(?![\w$])(?!\s*(?:instanceof|->|\.|\[))",
     r"(?<![\w$]){name}\s*(?:===?|is)\s*(?:null|none|undefined|false|''|\"\")",
     r"(?:null|none|undefined|false|''|\"\")\s*===?\s*{name}(?![\w$])",
+    # As Ruby asks it.
+    r"(?<![\w$@.]){name}(?:&?\.(?:nil|blank|empty)\?|\s*==\s*nil\b)",
 )
 CAUGHT = re.compile(r"\$?(e|ex|exc|err|error|exception|throwable|t)", re.IGNORECASE)
 ITS_TEXT = {
     "PHP": "->getMessage()", "Twig": "", "Java": ".getMessage()", "Kotlin": ".message", "C#": ".Message",
     "C++": ".what()", "C": "",
     "Objective-C": ".description", "Go": "",
-    "Python": "", "Shell": "",
+    "Python": "", "Shell": "", "Ruby": ".message",
 }
 
 # Words that give a reason and do not say what it is about.

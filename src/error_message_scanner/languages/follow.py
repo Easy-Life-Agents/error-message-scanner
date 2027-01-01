@@ -45,6 +45,7 @@ BLOCKS = {
     "block", "statement_block", "compound_statement", "program", "module", "colon_block", "constructor_body",
     "switch_case", "switch_default", "switch_section", "switch_block_statement_group", "case_statement",
     "default_statement", "compilation_unit", "translation_unit", "statement_list", "source_file", "lambda_literal",
+    "body_statement", "block_body", "then", "else",
 }
 PLAIN_BLOCKS = {"block", "statement_block", "compound_statement", "statement_list"}
 # What stands between an assignment and its block when the assignment is always made.
@@ -54,17 +55,20 @@ PLAIN = {
     "global_statement", "using_statement", "lock_statement", "assignment", "assignment_expression",
     "var_declaration", "const_declaration", "var_spec_list",
 }
-TRIES = {"try_statement", "try_with_resources_statement", "try_expression"}
+TRIES = {"try_statement", "try_with_resources_statement", "try_expression", "begin"}
+# What can have a `rescue` in Ruby.
+CAN_RESCUE = {"begin", "body_statement"}
 CATCHES = {"except_clause", "except_group_clause", "catch_clause", "catch_block"}
-IFS = {"if_statement", "if_expression"}
+IFS = {"if_statement", "if_expression", "if", "unless", "elsif"}
 # The first thing done in one of these is always done.
 BEGUN = TRIES | {"do_statement"}
 SWITCHES = {
     "switch_body", "switch_block", "expression_switch_statement", "type_switch_statement", "select_statement",
-    "when_expression",
+    "when_expression", "case",
 }
 # A case that ends by itself, without a word for it.
-CASES = {"switch_rule", "expression_case", "type_case", "default_case", "communication_case", "when_entry"}
+CASES = {"switch_rule", "expression_case", "type_case", "default_case", "communication_case", "when_entry", "when",
+         "else"}
 # What stands before a name that belongs to the class the code is in.
 # Among how many of its first parts the name of such a class is looked for.
 FIRST_WORDS = 12
@@ -75,12 +79,14 @@ OWN = {"self", "cls", "this", "$this", "static"}
 WAITED = {"await", "await_expression"}
 LOOPS = {
     "for_statement", "while_statement", "do_statement", "for_in_statement", "enhanced_for_statement",
-    "foreach_statement", "for_range_loop",
+    "foreach_statement", "for_range_loop", "while", "until", "for", "while_modifier", "until_modifier",
+    "do_block",
 }
 LEAVES = {
     "return_statement", "raise_statement", "throw_statement", "throw_expression", "exit_statement", "return_expression",
+    "return",
 }
-JUMPS = {"break_statement", "continue_statement"}
+JUMPS = {"break_statement", "continue_statement", "break", "next"}
 ENDS_CASE = LEAVES | JUMPS
 # Blocks inside each other that are looked into for the last statement.
 MAX_BLOCKS = 20
@@ -230,7 +236,9 @@ def name_node(owner: Node) -> Node | None:
         # It stands near the start. A list of all the methods would be made again for each of them.
         first = (owner.child(place) for place in range(min(owner.child_count, FIRST_WORDS)))
         return next((c for c in first if c is not None and c.type == "identifier"), None)
-    return owner.child_by_field_name("name")
+    name = owner.child_by_field_name("name")
+    # `class Shop::Order` in Ruby.
+    return name.child_by_field_name("name") if name is not None and name.type == "scope_resolution" else name
 
 
 class _LookedEnough(Exception):  # noqa: N818 - it ends the search and is no error
@@ -364,6 +372,8 @@ class Follower:
             if name.startswith("$"):
                 # A variable of PHP belongs to its function, unlike a constant.
                 return unknown()
+            if self.pack.may_call(name):
+                return self._call(node, above, depth)
             if self.pack.bare_is_member:
                 found = self._member(self.pack.class_around(above), name)
                 if found is not None:
@@ -515,7 +525,7 @@ class Follower:
                 return True
         if meets.type in SWITCHES and side != other and (side.type in CASES or self._ends(side, ENDS_CASE)):
             return True
-        if meets.type in TRIES:
+        if meets.type in TRIES or self._rescues(meets):
             return False
         for i, node in enumerate(between):
             ending = self._ending(node)
@@ -537,9 +547,12 @@ class Follower:
         self.look(node.named_child_count)
         return node.named_children
 
+    def _rescues(self, node: Node) -> bool:
+        return node.type in CAN_RESCUE and any(part.type == "rescue" for part in self._parts(node))
+
     def _is_caught(self, between: list[Node]) -> bool:
         """True inside a `try` with a catch: an error there goes on after it, whatever its last line does."""
-        return any(
+        return any(map(self._rescues, between[1:])) or any(
             outer.type in TRIES and inner.type in PLAIN_BLOCKS and any(c.type in CATCHES for c in self._parts(outer))
             for inner, outer in zip(between, between[1:], strict=False)
         )
@@ -554,6 +567,8 @@ class Follower:
     def _find_ending(self, block: Node) -> str:
         for _ in range(MAX_BLOCKS):
             self.look()
+            if self.pack.raises(block):
+                return "raise_statement"
             if block.type in ENDS_CASE:
                 # `break outer` and `break 2` go further than the loop around them.
                 return "" if block.type in JUMPS and block.named_child_count else block.type
@@ -597,7 +612,7 @@ class Follower:
                         ends_in_else = True
                         branches.append(other)
                         continue
-                if other.type in ("if_statement", "elif_clause", "else_if_clause"):
+                if other.type in ("if_statement", "elif_clause", "else_if_clause", "elsif"):
                     waiting.append(other)
                 else:
                     ends_in_else = True

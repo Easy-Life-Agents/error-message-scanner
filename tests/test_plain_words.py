@@ -121,6 +121,7 @@ def test_a_comment_as_the_report_writes_it_is_accepted():
         "C": ("a.c", "void f(void) { chdir(path); COMMENT\n}\n"),
         "Objective-C": ("a.m", "void f(void) { @try { [a b]; } @catch (NSException *e) { COMMENT\n} }\n"),
         "Kotlin": ("a.kt", "fun f() { try { g() } catch (e: Exception) { COMMENT\n} }\n"),
+        "Ruby": ("a.rb", "begin\n  f\nrescue => e COMMENT\nend\n"),
         "Go": ("a.go", "package a\nfunc f() { if err != nil { COMMENT\n} }\n"),
         "Twig": ("a.twig", "{% include 'a.twig' ignore missing %} COMMENT\n"),
     }
@@ -484,7 +485,7 @@ def test_every_line_of_the_scanner_fits_a_narrow_terminal(tmp_path, capsys, monk
     files = {f"{number}/{name}": code for number, (name, code) in enumerate(FOUND.values())}
     (tmp_path / "link.py").symlink_to("0/a.py")
     text = report(
-        tmp_path, capsys, {**files, **TREE, "x.rb": "x", "y.py": "x = (\n"}, "--exclude", "*.js", "--exclude", "tset",
+        tmp_path, capsys, {**files, **TREE, "x.rs": "x", "y.py": "x = (\n"}, "--exclude", "*.js", "--exclude", "tset",
         "--language", "Python", "--language", "PHP",
     )
     assert "NOT FULLY CHECKED" in text and "NOTE: A name given" in text and "1 link " in text

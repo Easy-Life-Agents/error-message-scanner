@@ -28,7 +28,7 @@ CALLED = "()"
 # What stands before the place of a function that is written inside another one.
 INSIDE = "@"
 # What joins the words of a namespace, in the languages where a file says its own.
-SIGNS = {"namespace": "\\", "package": ".", "using": ".", "include": "."}
+SIGNS = {"namespace": "\\", "package": ".", "using": ".", "include": ".", "constant": "."}
 # What stands behind a class when a name may as well belong to none, but to the namespace around it.
 OR_OUTSIDE = "?"
 CLASS_WORD = re.compile(r"[A-Z]\w*")
@@ -178,7 +178,8 @@ class Known:
     `finds_by` says how a file names another: by its `path` with dots, as a
     `module` where a single word is a library, by the `namespace` or the
     `package` written in it, by the `folder` it is in, or by those it says are in
-    `using`. In C++ that is `include`, as only there a function or a constant can
+    `using`. In Ruby a `constant` is looked for in the modules around the code, and
+    a class can be opened again in any file. In C++ that is `include`, as only there a function or a constant can
     stand in a namespace without a class. `above` is the folder that was scanned.
     """
 
@@ -296,7 +297,7 @@ class Known:
         sign, links = SIGNS[self.finds_by], self._files.get(path)
         if links is None:
             return None
-        if self.finds_by in ("using", "include"):
+        if self.finds_by in ("using", "include", "constant"):
             return self._in_use(table, name, links)
         head, _, rest = name.partition(sign)
         plain = False
@@ -456,6 +457,9 @@ class Known:
 
     def _parents(self, name: str, path: str) -> Iterator[tuple[str, str]]:
         """A class and those it extends, as far as this scan knows them."""
+        if self.finds_by == "constant":
+            yield from self._mixed(name, path)
+            return
         found = self._home(name, path)
         for _ in range(MAX_PARENTS):
             if found is None:
@@ -468,6 +472,29 @@ class Known:
             if len(parents) != 1:
                 return
             found = self._home(parents[0], home)
+
+    def _mixed(self, name: str, path: str) -> Iterator[tuple[str, str]]:
+        """The same in Ruby, where a class also gets what is in the modules it includes."""
+        waiting, seen = [(name, path)], set()
+        while waiting and len(seen) < MAX_PARENTS:
+            name, path = waiting.pop(0)
+            found = self._home(name, path)
+            if found is None:
+                continue
+            whole = self._files[found[0]].module_of(found[1]), found[1]
+            if whole in seen:
+                continue
+            seen.add(whole)
+            parts = self._parts(found)
+            yield from parts
+            waiting += [(parent, home) for home, name in parts for parent in self._files[home].classes[name] or ()]
+
+    def _around(self, name: str, path: str) -> Iterator[tuple[str, str]]:
+        """The modules around a class in Ruby, whose constants it can use by their own name."""
+        links = self._files.get(path)
+        for module in reversed(links.module_of(name).split(".") if links is not None else ()):
+            if module in links.classes:
+                yield from self._parts((path, module))
 
     # What it stands for.
 
@@ -548,12 +575,16 @@ class Known:
         for home, parent in self._parents(owner.removesuffix(OR_OUTSIDE), path):
             if (parent, name) in self._files[home].texts:
                 return self._at(home, parent, name, path)
+        if self.finds_by == "constant" and owner.endswith(OR_OUTSIDE) and not sign:
+            for home, parent in self._around(owner.removesuffix(OR_OUTSIDE), path):
+                if (parent, name) in self._files[home].texts:
+                    return self._at(home, parent, name, path)
         return self._alone(self._outside(table, owner, bare, path), sign, path)
 
     def _outside(self, table: Table, owner: str, name: str, path: str) -> tuple[str, str] | None:
         """A function or a constant that stands in no class: `owner` is then a module or a namespace."""
-        if self.finds_by in ("include", "package"):
-            # In Java everything stands in a class, and in Kotlin it need not.
+        if self.finds_by in ("include", "package", "constant"):
+            # In Java everything stands in a class, and in Kotlin and Ruby it need not.
             return self._find(table, name if owner.endswith(OR_OUTSIDE) else f"{owner}.{name}", path)
         if self.finds_by == "folder":
             return self._find(table, f"{owner}.{name}", path)

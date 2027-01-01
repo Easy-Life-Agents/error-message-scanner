@@ -23,6 +23,7 @@ dependencies = [
     "tree-sitter-objc>=3.0.2,<4",
     "tree-sitter-go>=0.25,<0.26",
     "tree-sitter-typescript>=0.23.2,<0.24",
+    "tree-sitter-ruby>=0.23.1,<0.24",
     "tree-sitter-bash>=0.25.1,<0.26",
 ]
 

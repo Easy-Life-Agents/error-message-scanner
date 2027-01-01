@@ -82,7 +82,7 @@ def test_a_folder_inside_the_repository_and_a_single_file(tmp_path, capsys):
 
 
 def test_nothing_changed_is_a_good_end(tmp_path, capsys):
-    put(tmp_path, {"a.py": BAD, "b.rb": "x"})
+    put(tmp_path, {"a.py": BAD, "b.rs": "x"})
     commit(tmp_path)
     assert main([str(tmp_path), "--changed-since", "HEAD"]) == 0
     shown = capsys.readouterr().out

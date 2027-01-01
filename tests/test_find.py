@@ -264,6 +264,8 @@ def test_many_texts_against_many_searches_end_soon(tmp_path, capsys, monkeypatch
      "Could not copy a.txt to the backup", None),
     ("a.svelte", "{#if empty}\n<p>There is nothing in your cart yet</p>\n{/if}\n",
      "There is nothing in your cart yet", 2),
+    ("a.rb", "def empty\n  <<~TEXT\n    There is nothing in your cart yet\n  TEXT\nend\n",
+     "There is nothing in your cart yet", 2),
     ("a.vue", "<template>\n<p v-if=\"empty\">There is nothing in your cart yet</p>\n</template>\n",
      "There is nothing in your cart yet", 2),
     ("a.html", "<style>@media print{#nav{display:none}}</style>\n"

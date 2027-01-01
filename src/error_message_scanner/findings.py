@@ -31,6 +31,7 @@ MAX_SHOWN = 2000
 ALSO_GENERIC = {"C#": {"ApplicationException", "SystemException", "InvalidOperationException"},
                 "C++": {"exception", "runtime_error", "logic_error"},
                 "Objective-C": {"NSError", "NSException"},
+                "Ruby": {"StandardError", "ArgumentError"},
                 "Go": {"error"}}
 TO_ERRORS = {"C": "`stderr`", "Go": "`os.Stderr`"}
 NAMES_ERRORS = {"JavaScript", "TypeScript", "Java", "Kotlin", "Twig", "HTML", "Svelte", "Vue"}
@@ -84,8 +85,8 @@ def find(path: str, facts: FileFacts, language: str = "") -> tuple[list[Finding]
                 said, how = thrown_again(language, source) if again else (problem, suggestion)
                 add(
                     "lost-cause",
-                    # Python only drops the cause when told to with `from None`.
-                    "medium" if language == "Python" or again else "high",
+                    # Python only drops the cause when told to with `from None`, and Ruby with `cause: nil`.
+                    "medium" if language in ("Python", "Ruby") or again else "high",
                     line, source, handler.function, said, suggestion=how, goes_to=CALLER,
                 )
 

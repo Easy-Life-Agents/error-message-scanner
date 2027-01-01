@@ -35,11 +35,11 @@ KEEP_IN_LOG = "Write the text of the error in the log, so that it is not lost."
 EXAMPLE = "Could not save invoice 412: the database is locked. Try again in a minute."
 SIGNS = {"Python": "# {}", "Shell": "# {}", "PHP": "// {}", "JavaScript": "// {}", "TypeScript": "// {}",
          "Java": "// {}", "C#": "// {}", "C++": "// {}", "C": "/* {} */",
-         "Objective-C": "// {}", "Go": "// {}", "Kotlin": "// {}",
+         "Objective-C": "// {}", "Go": "// {}", "Kotlin": "// {}", "Ruby": "# {}",
          "Twig": "{{# {} #}}"}
 # What a catch looks like that gives the error a name.
 NAMED = {"PHP": ("$e", "catch (\\Exception $e)"), "Java": ("e", "catch (Exception e)"),
-         "Kotlin": ("e", "catch (e: Exception)"),
+         "Kotlin": ("e", "catch (e: Exception)"), "Ruby": ("error", "rescue => error"),
          "C#": ("e", "catch (Exception e)"), "C++": ("e", "catch (const std::exception& e)"),
          "Objective-C": ("exception", "@catch (NSException *exception)")}
 NAME = re.compile(r"\$?[^\W\d]\w{0,39}")
@@ -85,6 +85,7 @@ def lost_cause(language: str, caught: str, source: str) -> tuple[str, str]:
     name = name if first else caught
     keep = {
         "Python": "Take out `from None`, so that the first error is kept.",
+        "Ruby": "Take out `cause: nil`, so that the first error is kept.",
         "PHP": f"{first}Then give it to the new one as its `previous` argument, for example: "
         f"new ...($message, previous: {name})",
         "Java": f"{first}Then give it to the new one as its cause, for example: new ...(message, {name})",
@@ -123,8 +124,10 @@ def thrown_again(language: str, source: str) -> tuple[str, str]:
 
 
 def switched_off(language: str, source: str) -> tuple[str, str]:
-    how = {"PHP": "The @ sign switches off errors here", "Python": "`suppress` switches off errors here"}
-    out = {"PHP": "Take out the @ sign, check the result", "Python": "Catch the error instead"}
+    how = {"PHP": "The @ sign switches off errors here", "Python": "`suppress` switches off errors here",
+           "Ruby": "`suppress` switches off errors here"}
+    out = {"PHP": "Take out the @ sign, check the result", "Python": "Catch the error instead",
+           "Ruby": "Catch the error instead"}
     return (
         f"{how.get(language, 'Errors are switched off here')}. If this fails, nobody is told.",
         f"{out.get(language, 'Check the result')}, and write in the log what failed.\n{on_purpose(language, source)}",
@@ -173,6 +176,14 @@ REASON_LEFT_OUT = (
     "This takes the value and leaves out why there is none. If it fails, nobody is told.",
     "Put `.onFailure { ... }` before it and write in the log what failed.\n"
     f"{on_purpose('Kotlin')}",
+)
+LEFT_IN_ENSURE = (
+    "A `return` in `ensure` throws away any error that was on its way. If the code above it fails, nobody is told.",
+    f"Put the `return` before `ensure`, and keep `ensure` for closing and tidying up.\n{on_purpose('Ruby')}",
+)
+THREAD_KEPT_QUIET = (
+    "With this, a thread that stops on an error says nothing. Nobody is told until somebody asks for its result.",
+    f"Take this line out, or catch the error inside the thread and write it in the log.\n{on_purpose('Ruby')}",
 )
 PANIC_STOPPED = (
     "This stops a panic, and nothing looks at what it was about. If the program breaks here, nobody is told.",

@@ -25,6 +25,7 @@ It only reads the code. It never runs it, changes it or sends it anywhere.
 | Python | `logging`, FastAPI, Django messages |
 | Java | SLF4J, Log4j, Spring, Android |
 | Kotlin | `require`, `check`, `error`, `runCatching`, Flow, Android `Log`, Timber, Ktor |
+| Ruby | `Logger`, `warn`, `raise`, Rails answers, `errors.add`, `rescue nil` |
 | C# | `ILogger`, Serilog, NLog, ASP.NET, `MessageBox` |
 | C++ | `std::cerr`, `spdlog`, `LOG(ERROR)`, Qt, `MessageBox`, a `std::error_code` nobody reads |
 | C | `fprintf(stderr, …)`, `perror`, `err`, `syslog`, macros that report, results nobody reads, `exit(1)` with no message |
@@ -32,7 +33,7 @@ It only reads the code. It never runs it, changes it or sends it anywhere.
 | Go | `errors.New`, `fmt.Errorf`, `log`, `slog`, zap, `http.Error`, `panic`, an error left unread with `_` |
 | Shell | `die` and similar, `exit` with no message, `2>/dev/null` |
 
-The list stays open. Ruby, Rust, Swift and PowerShell come next. [The full list](https://github.com/Easy-Life-Agents/error-message-scanner#languages) says what follows, and how to
+The list stays open. Rust, Swift and PowerShell come next. [The full list](https://github.com/Easy-Life-Agents/error-message-scanner#languages) says what follows, and how to
 ask for a language or add one. Code in a language that is not read yet is counted and named, never passed over.
 
 ## What it needs

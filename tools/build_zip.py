@@ -50,6 +50,7 @@ PACKAGES = {
     "tree-sitter-objc": "3.0.2",
     "tree-sitter-go": "0.25.0",
     "tree-sitter-typescript": "0.23.2",
+    "tree-sitter-ruby": "0.23.1",
     "tree-sitter-bash": "0.25.1",
 }
 # One fixed date, so that the same content gives the same file.

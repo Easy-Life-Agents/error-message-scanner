@@ -450,6 +450,36 @@
   "sha256": "c7cc1b0ff5d91bac863b0e38b1578d5505e718156c9db577c8baea2557f66de8"
  },
  {
+  "package": "tree-sitter-ruby",
+  "system": "linux-x86_64-glibc",
+  "url": "https://files.pythonhosted.org/packages/23/dd/1171b5dd25da10f768732a20fb62d2e3ae66e3b42329351f2ce5bf723abb/tree_sitter_ruby-0.23.1-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "sha256": "f7bcd93972b4ca2803856d4fe0fbd04123ff29c4592bbb9f12a27528bd252341"
+ },
+ {
+  "package": "tree-sitter-ruby",
+  "system": "linux-aarch64-glibc",
+  "url": "https://files.pythonhosted.org/packages/d8/01/14ef2d5107e6f42b64a400c3bbc3dd3b8fd24c3cef5306004ae03668f231/tree_sitter_ruby-0.23.1-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+  "sha256": "62b36813a56006b7569db7868f6b762caa3f4e419bd0f8cf9ccbb4abb1b6254c"
+ },
+ {
+  "package": "tree-sitter-ruby",
+  "system": "linux-x86_64-musl",
+  "url": "https://files.pythonhosted.org/packages/60/bc/de76c877a90fd8a62cd60f496d7832efddc1b18a148593d9aa9b4a9ce5e0/tree_sitter_ruby-0.23.1-cp39-abi3-musllinux_1_2_x86_64.whl",
+  "sha256": "66c65d6c2a629783ca4ab2bab539bd6f271ce6f77cacb62845831e11665b5bd3"
+ },
+ {
+  "package": "tree-sitter-ruby",
+  "system": "macos-x86_64",
+  "url": "https://files.pythonhosted.org/packages/23/2e/2717b9451c712b60f833827a696baf29d8e50a0f7dccbf22a8d7006cc19e/tree_sitter_ruby-0.23.1-cp39-abi3-macosx_10_9_x86_64.whl",
+  "sha256": "39f391322d2210843f07081182dbf00f8f69cfbfa4687b9575cac6d324bae443"
+ },
+ {
+  "package": "tree-sitter-ruby",
+  "system": "macos-aarch64",
+  "url": "https://files.pythonhosted.org/packages/e7/38/c41ecf7692b8ecccd26861d3293a88150a4a52fc081abe60f837030d7315/tree_sitter_ruby-0.23.1-cp39-abi3-macosx_11_0_arm64.whl",
+  "sha256": "aa4ee7433bd42fac22e2dad4a3c0f332292ecf482e610316828c711a0bb7f794"
+ },
+ {
   "package": "tree-sitter-bash",
   "system": "linux-x86_64-glibc",
   "url": "https://files.pythonhosted.org/packages/d7/22/9f70bc3d3b942ab9fc0f89c1dc9e087519a3a94f64ae6b7377aae3a7a0f0/tree_sitter_bash-0.25.1-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",

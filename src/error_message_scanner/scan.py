@@ -37,7 +37,7 @@ PACKAGE_NAMES = {"build", "contrib", "dist", "env", "vendor"}
 # Code this version has no pack for. Named in the report, never passed over.
 UNCHECKED = {
     ".go": "Go",
-    ".rb": "Ruby", ".rs": "Rust", ".swift": "Swift",
+    ".erb": "ERB", ".haml": "Haml", ".slim": "Slim", ".rs": "Rust", ".swift": "Swift",
     ".scala": "Scala", ".pl": "Perl", ".ps1": "PowerShell",
     ".dart": "Dart", ".lua": "Lua", ".groovy": "Groovy",
     ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".clj": "Clojure", ".fs": "F#", ".vb": "Visual Basic",
@@ -46,6 +46,11 @@ UNCHECKED = {
     ".aspx": "ASP.NET", ".cshtml": "Razor", ".razor": "Razor", ".jsp": "JSP", ".cfm": "ColdFusion",
 }
 UNKNOWN = "unknown"
+# Files of code that are known by their name alone.
+BY_FILE_NAME = dict.fromkeys(
+    ("Rakefile", "Gemfile", "Capfile", "Vagrantfile", "Guardfile", "Fastfile", "Appfile", "Podfile", "Dangerfile",
+     "Brewfile", "Berksfile", "Thorfile"), "Ruby",
+)
 # C and C++ share this extension. In a file of its own, these words say that it is C++.
 HEADER = ".h"
 C, CPP, OBJECTIVE_C = "C", "C++", "Objective-C"
@@ -240,6 +245,8 @@ def language_of(file: Path, links: bool = True) -> str | None:
         return BY_EXTENSION[suffix].name
     if suffix in UNCHECKED:
         return UNCHECKED[suffix]
+    if file.name in BY_FILE_NAME:
+        return BY_FILE_NAME[file.name]
     first = first_bytes(file, links).split(b"\n")[0].decode("utf-8", "replace")
     if first.startswith("<?php"):
         return "PHP"

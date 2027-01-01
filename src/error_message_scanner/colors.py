@@ -101,6 +101,12 @@ WORDS_OF = {
         "nil true false iota var const type struct interface func map chan package import error string bool byte rune "
         "any int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 uintptr float32 float64 complex64 complex128",
     ),
+    "Ruby": (
+        "if elsif else unless case when in then end for while until do break next redo return begin rescue ensure "
+        "retry raise fail throw catch yield",
+        "nil true false def class module self super and or not alias undef defined? include extend prepend private "
+        "protected public attr_reader attr_writer attr_accessor lambda proc loop require require_relative",
+    ),
     "JavaScript": SCRIPT,
     "TypeScript": (
         SCRIPT[0],
@@ -142,6 +148,11 @@ CURLY = _tokens(
 )
 CODE = {
     "Python": _tokens(r"(?P<comment>\#[^\n]*)", TEXT, NUMBER, NAME),
+    "Ruby": _tokens(
+        r"(?P<comment>(?:(?<=\s)|(?<![\s\S]))\#(?!\{)[^\n]*)", TEXT,
+        r"(?P<variable>@{1,2}\w+|(?<!:):[^\W\d]\w*[?!]?)",
+        NUMBER, r"(?P<name>\$?[^\W\d]\w*[?!]?(?!=))(?P<call>(?=\s?\())?", r"(?P<word>[^\W\d]\w*)",
+    ),
     "PHP": _tokens(r"(?P<comment>//[^\n]*|/\*.*?(?:\*/|\Z)|\#(?!\[)[^\n]*)", TEXT, NUMBER, NAME),
     "Shell": _tokens(
         r"(?P<comment>(?:(?<=\s)|(?<![\s\S]))\#[^\n]*)", TEXT, r"(?P<variable>\$(?:\{[^}\n]*\}?|\w+|[?!@*\#$-]))",

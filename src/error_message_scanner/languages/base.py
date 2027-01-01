@@ -163,12 +163,12 @@ class Above:
 
 
 NOWHERE = Above(None, None)
-RETURNS = {"return_statement", "return_expression"}
+RETURNS = {"return_statement", "return_expression", "return"}
 # A function that is one expression, whose value it gives back.
 SHORT = "arrow_function"
 ARROW = "arrow_expression_clause"
 BLOCK = {"statement_block", "compound_statement"}
-JOINS = {"binary_expression", "binary_operator"}
+JOINS = {"binary_expression", "binary_operator", "binary"}
 OWNER = re.compile(r"\\?[A-Za-z_][\w\\]*")
 # A class with what stands before it. Any other expression after `extends` is not known.
 CLASS = re.compile(r"[\w$.\\]+")
@@ -280,6 +280,18 @@ class LanguagePack:
     def test_of(self, node: Node) -> tuple[Node | None, Node | None]:
         """What has to hold for the code in `node` to run, and the part of it that runs when that does not."""
         return node.child_by_field_name("condition"), node.child_by_field_name("alternative")
+
+    def condition(self, node: Node, test: Node) -> str:
+        """What holds inside `node`, which is not always what its test says."""
+        return text_of(test)
+
+    def may_call(self, name: str) -> bool:
+        """True for a name that calls a function when it is no variable."""
+        return False
+
+    def raises(self, node: Node) -> bool:
+        """True for a call that raises an error, where there is no statement for it."""
+        return False
 
     def is_nothing(self, node: Node) -> bool:
         return node.end_byte - node.start_byte < MAX_EMPTY and text_of(node) in EMPTY
@@ -679,7 +691,7 @@ class State:
                 if test is not None:
                     in_else = in_else or (other is not None and other.start_byte == inner)
                     if not in_else and test.start_byte != inner and test.end_byte - test.start_byte <= MAX_TEST:
-                        found.append(text_of(test))
+                        found.append(self.pack.condition(node, test))
                     in_else = node.type in ELSE_IF
             inner = node.start_byte
         return found

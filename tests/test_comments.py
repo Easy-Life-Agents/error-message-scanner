@@ -212,3 +212,13 @@ def test_a_function_in_kotlin(tmp_path, capsys):
     assert [(one["kind"], one["name"], one["text"]) for one in found] == [
         ("class", "Shop", "Sells things."), ("function", "pay", "Sends the money."),
     ]
+
+
+def test_a_method_in_ruby(tmp_path, capsys):
+    code = "# Sells things.\nclass Shop\n  # Sends the money.\n  #\n  # @param id [Integer] the order\n" \
+           "  def pay(id)\n    raise Oops, 'The order was not paid'\n  end\nend\n"
+    put(tmp_path, {"shop.rb": code})
+    found = told(capsys, tmp_path)
+    assert [(one["kind"], one["name"], one["text"]) for one in found] == [
+        ("class", "Shop", "Sells things."), ("function", "pay", "Sends the money."),
+    ]

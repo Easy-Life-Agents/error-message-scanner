@@ -167,12 +167,12 @@ def test_folder_scan_says_what_it_did_not_check(tmp_path):
     (tmp_path / ".libraries" / "a.py").write_text("raise ValueError\n")
     (tmp_path / "vendor").mkdir()
     (tmp_path / "vendor" / "a.py").write_text("raise ValueError\n")
-    (tmp_path / "a.rb").write_text("x")
+    (tmp_path / "a.rs").write_text("x")
     (tmp_path / "b.py").write_text("def (:\n")
     (tmp_path / "big.py").write_bytes(b"#" * 2_000_001)
     result = scan(tmp_path)
     assert result.findings == []
-    assert result.unchecked == {"Ruby": 1}
+    assert result.unchecked == {"Rust": 1}
     assert result.partly_read == ["b.py"]
     assert result.skipped_folders == [".libraries", "vendor"]
     assert len(result.problems) == 1

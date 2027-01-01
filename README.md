@@ -33,6 +33,7 @@ open for discussion.
 | TypeScript | All that JavaScript has, in `.ts` and `.tsx` |
 | Java | SLF4J, Log4j, `java.util.logging`, Spring, Android `Log` and `Toast` |
 | Kotlin | `require`, `check` and `error`, `runCatching`, coroutines and Flow, kotlin-logging, Android `Log`, Timber, Ktor and Spring answers |
+| Ruby | `Logger`, `warn`, `abort`, `raise` and `fail`, Rails answers, `flash`, `errors.add` and `validates`, `rescue_from`, Sinatra, fastlane, `rescue nil` |
 | C# | `ILogger`, Serilog, NLog, log4net, ASP.NET results, `ModelState`, `MessageBox`, `[Required(ErrorMessage = …)]` |
 | C++ | `std::cerr`, `spdlog`, glog and Abseil `LOG(ERROR)`, Qt, Boost, `fprintf(stderr, …)`, `MessageBox`, a `std::error_code` nobody reads |
 | C | `fprintf(stderr, …)`, `perror`, `err` and `warn`, `syslog`, GLib, Linux `pr_err` and `dev_err`, errors of Python, Lua, PHP and PostgreSQL extensions, results nobody reads, `exit(1)` with no message |
@@ -49,7 +50,7 @@ site.
 
 Code in any other language is counted and named at the end, never passed over:
 
-    Not checked: 135 Ruby files. This scanner does not read Ruby yet.
+    Not checked: 135 Rust files. This scanner does not read Rust yet.
 
 A Twig template catches no errors, so the scanner looks at the error text in it: translated text that says something
 failed, and the text of boxes with `role="alert"` or a class such as `messages--error`. Text a template only prints,
@@ -75,6 +76,15 @@ whose result nobody reads is named, and so is `getOrNull()` right after it. An e
 `CancellationException`, or for an error that is called `expected`, is left alone. So is a function such as `readOrNull`,
 which says by its name that it gives no reason. Texts kept in Android's `strings.xml`, or in a
 Java class of the same project, are listed as not judged.
+
+In Ruby, `rescue` at the end of a line counts as a catch, so `load_prices rescue nil` is named.
+`Integer(text) rescue 0` only asks whether a text is a number, and is left alone. So is a method such as `valid?` whose `rescue` gives back
+`false`, and an empty `rescue Interrupt`. A `return` in `ensure` is named, because it throws away the error that was
+on its way, and so is `report_on_exception = false` for a thread. Ruby keeps the first error on a new one by itself,
+so only `cause: nil` loses it. Texts are followed through the modules around the code, the classes above it and
+`include`. Besides `.rb` the scanner reads `.rake`, `.gemspec`, `.ru` and files such as `Rakefile`. Templates (`.erb`,
+`.haml` and `.slim`) are not read, and `t('orders.failed')` holds the name of a text and not the text, so it is listed
+as not judged.
 
 C has no exceptions. There the scanner looks for a call such as `write`, `rename` or `chdir` whose result nobody reads, and
 for `exit(1)` with no message after a test that says nothing itself. `(void)write(…)` is the usual way to say that it is
@@ -112,10 +122,10 @@ The list stays open, and languages are added one at a time. These come next, in 
 
 | Language | Why it is not simply like the others |
 |---|---|
-| Ruby | `rescue` at the end of a line, and blocks |
 | Rust | An error is a value, as in Go, with `?` and `unwrap()` |
+| Swift | `try?` turns an error into nothing |
 
-After those come Swift and PowerShell. A language you need sooner is worth an
+After those comes PowerShell. A language you need sooner is worth an
 [issue](https://github.com/Easy-Life-Agents/error-message-scanner/issues), and
 [CONTRIBUTING.md](CONTRIBUTING.md#add-a-language) says how to add one.
 
