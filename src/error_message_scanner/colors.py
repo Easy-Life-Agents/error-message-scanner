@@ -163,7 +163,7 @@ MARKUP = _tokens(
     r"""(?P<text>(?<==)(?:"[^"]*"?|'[^']*'?))""",
 )
 # Their code is markup or a script.
-PAGES = {"HTML", "Twig", "Svelte"}
+PAGES = {"HTML", "Twig", "Svelte", "Vue"}
 
 
 def _exact() -> bool:

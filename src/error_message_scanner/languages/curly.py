@@ -39,6 +39,9 @@ class CurlyPack(LanguagePack):
     # What may stand around an expression without changing it.
     wrapping_types: frozenset[str] = frozenset({"parenthesized_expression"})
 
+    # How the name of a translated text looks where a call is given one.
+    text_name = TEXT_NAME
+
     def unwrap(self, node: Node) -> Node:
         """What stands inside parentheses, or before `as Type`."""
         return next((c for c in node.named_children if c.type not in self.comment_types), node.named_children[0])
@@ -255,7 +258,7 @@ class CurlyPack(LanguagePack):
             return
         inner = Message()
         self.fill_message(given[at], inner, rules, depth + 1)
-        if TEXT_NAME.fullmatch(inner.literal.strip()):
+        if self.text_name.fullmatch(inner.literal.strip()):
             message.add_value(text_of(node))
             return
         message.text += inner.text

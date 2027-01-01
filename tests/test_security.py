@@ -728,7 +728,7 @@ def test_long_names_cannot_fill_the_memory(tmp_path, monkeypatch):
     assert len(result.problems) == 1 and "/z: this folder and those after it were not listed" in result.problems[0]
 
 
-@pytest.mark.parametrize("name", ["a.html", "a.twig", "a.svelte"])
+@pytest.mark.parametrize("name", ["a.html", "a.twig", "a.svelte", "a.vue"])
 def test_broken_tags_never_hide_the_rest_without_a_word(name):
     page = "%s<script>try { save(); } catch (e) { }</script>"
     assert [f.rule for f in scan_source(name, (page % ("</>" * 50)).encode()).findings] == ["silent-catch"]

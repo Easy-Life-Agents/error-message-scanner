@@ -90,7 +90,7 @@ def test_each_language(tmp_path, capsys, name):
     ("a.twig", "<p>{{ a }}</p>\n<script>\n// Sends the money\nfunction pay() {\n"
                "  throw new Error('The order was not paid'); }\n</script>\n"),
     *((name, "<script>\n// Sends the money\nfunction pay() { throw new Error('The order was not paid'); }\n</script>\n")
-      for name in ("a.html", "a.svelte")),
+      for name in ("a.html", "a.svelte", "a.vue")),
 ])
 def test_a_function_alone(tmp_path, capsys, name, code):
     put(tmp_path, {name: code})

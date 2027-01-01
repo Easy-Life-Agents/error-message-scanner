@@ -18,10 +18,11 @@ from .shell import ShellPack
 from .svelte import SveltePack
 from .twig import TwigPack
 from .typescript import TypeScriptPack
+from .vue import VuePack
 
 PACKS: tuple[LanguagePack, ...] = (
     PythonPack(), PhpPack(), JavaScriptPack(), TypeScriptPack(), JavaPack(), CSharpPack(), CppPack(), CPack(),
-    ObjectiveCPack(), GoPack(), KotlinPack(), TwigPack(), HtmlPack(), SveltePack(), ShellPack(),
+    ObjectiveCPack(), GoPack(), KotlinPack(), TwigPack(), HtmlPack(), SveltePack(), VuePack(), ShellPack(),
 )
 
 BY_EXTENSION = {extension: pack for pack in PACKS for extension in pack.extensions}

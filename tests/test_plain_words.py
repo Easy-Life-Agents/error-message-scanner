@@ -193,6 +193,7 @@ def test_the_fix_for_a_lost_cause_names_the_caught_error(name, code, said, unsai
 @pytest.mark.parametrize("name, code, comment", [
     ("a.html", "<script>try { f() } catch (e) { COMMENT\n}</script>", "// error-scan: ok <your reason>"),
     ("a.svelte", "<script>try { f() } catch (e) { COMMENT\n}</script>", "// error-scan: ok <your reason>"),
+    ("a.vue", "<script>try { f() } catch (e) { COMMENT\n}</script>", "// error-scan: ok <your reason>"),
     ("a.svelte", "{#await a}x{:catch}COMMENT{/await}", "<!-- error-scan: ok <your reason> -->"),
 ])
 def test_the_comment_offered_in_a_page_is_accepted(name, code, comment):
@@ -227,6 +228,7 @@ def test_the_note_about_braces_is_only_there_with_braces_to_explain(tmp_path, ca
     ("a.js", "try { f() } catch { /* error-scan: ok <your reason> */ }"),
     ("a.html", "<!-- error-scan: ok <your reason> -->\n<div role='alert'>Failed</div>"),
     ("a.html.twig", "{# error-scan: ok <your reason> #}\n<div role='alert'>Failed</div>"),
+    ("a.vue", "<template>\n<!-- error-scan: ok <your reason> -->\n<div role='alert'>Failed</div></template>"),
     ("a.svelte", "{#await a}x{:catch}<!-- error-scan: ok <your reason> -->{/await}"),
 ])
 def test_the_comment_offered_is_no_reason_until_one_is_written(name, code):

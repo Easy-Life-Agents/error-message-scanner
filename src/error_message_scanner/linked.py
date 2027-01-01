@@ -34,7 +34,7 @@ OR_OUTSIDE = "?"
 CLASS_WORD = re.compile(r"[A-Z]\w*")
 # A short name for the folder with the code, such as `@/lib/errors`.
 ALIAS = re.compile(r"^(?:[@~#]/|\$(?=lib/))")
-SCRIPT_END = re.compile(r"\.(?:[mc]?[jt]sx?|svelte)$")
+SCRIPT_END = re.compile(r"\.(?:[mc]?[jt]sx?|svelte|vue)$")
 
 
 # The file, the class, the name and the number of parameters of a function.

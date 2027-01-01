@@ -21,6 +21,7 @@ FILES = {
     "d.html": "<div role=\"alert\">Failed</div><script>alert('Failed')</script>",
     "e.sh": "#!/bin/bash\nrm x 2>/dev/null || true\nif [ -z \"$1\" ]; then echo 'Failed' >&2; exit 1; fi\n",
     "f.java": "class A { void f() { try { g(); } catch (Exception e) { } throw new X(\"Failed\"); } }",
+    "g.vue": "<template><p role=\"alert\">Failed</p></template><script>try { f() } catch (e) { }</script>",
     "g.svelte": "{#await a}x{:catch e}{/await}",
     "h.html.twig": "<div role=\"alert\">Failed</div>",
     "i.ts": "try { f() } catch (e: unknown) { }",

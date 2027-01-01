@@ -41,6 +41,7 @@ open for discussion.
 | Twig | Translated text, error boxes, `ignore missing`, JavaScript in a `<script>` |
 | HTML | Error boxes and scripts, also in pages with Jinja or Django marks |
 | Svelte | Scripts, functions in the markup, error boxes, `{:catch}` blocks |
+| Vue | Scripts, code in the template, error boxes and components such as `<el-alert type="error">`, `$t('…')`, `$message.error`, `error.value = '…'` in a `catch`, `errorCaptured` |
 | Shell | `echo` and `printf` to the error output, `die` and similar, `exit` with no message, `2>/dev/null` |
 
 A folder needs no framework. Drupal's own calls are added when the code belongs to a Drupal module, theme or
@@ -54,6 +55,11 @@ A Twig template catches no errors, so the scanner looks at the error text in it:
 failed, and the text of boxes with `role="alert"` or a class such as `messages--error`. Text a template only prints,
 as with `{{ errors }}`, is written somewhere else and is listed as not judged. In a file such as `a.js.twig`, only the
 Twig is read. HTML and Svelte are read in the same way, and their scripts as JavaScript or TypeScript.
+
+In a Vue component, a text that the code puts in `error.value` or `this.errorMessage` in a `catch` is what the page shows, so
+it is judged like any other message. `$t('hostRequired')` holds the name of a text and not the text, and is listed as not
+judged. Blocks such as `<docs>` and `<i18n>` are passed over. A template in Pug or a script in CoffeeScript is not read, and
+the file is then named as read only in part.
 
 A shell script has no catch. There the scanner looks for a command whose error text is thrown away and whose result
 nothing checks, and for a test that ends the script without a word. A script that runs another command and stops when
@@ -106,10 +112,10 @@ The list stays open, and languages are added one at a time. These come next, in 
 
 | Language | Why it is not simply like the others |
 |---|---|
-| Vue | Scripts and a template in one file, as in Svelte |
 | Ruby | `rescue` at the end of a line, and blocks |
+| Rust | An error is a value, as in Go, with `?` and `unwrap()` |
 
-After those come Rust, Swift and PowerShell. A language you need sooner is worth an
+After those come Swift and PowerShell. A language you need sooner is worth an
 [issue](https://github.com/Easy-Life-Agents/error-message-scanner/issues), and
 [CONTRIBUTING.md](CONTRIBUTING.md#add-a-language) says how to add one.
 
