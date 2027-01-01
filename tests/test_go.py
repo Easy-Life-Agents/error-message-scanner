@@ -304,3 +304,9 @@ def test_only_a_comment_above_the_code_says_that_a_program_wrote_it(tmp_path, ca
     assert found.by_program == (["a.go"] if by_program else []) and bool(found.findings) is not by_program
     main([str(tmp_path)])
     assert ("Not judged: 1 file that a program wrote" in capsys.readouterr().out) is by_program
+
+
+@pytest.mark.parametrize("line", ["h()", "v, _ := h2()"])
+def test_too_many_calls_to_look_at_are_named(line):
+    many = f"{line}\n" * 20_001
+    assert scan_source("a.go", f"package a\nfunc f() {{\n{many}}}\n".encode()).partly_read

@@ -770,8 +770,8 @@ class GoPack(CurlyPack):
             if name == "Copy" and "Discard" in text_of(call.child_by_field_name("arguments"))[:MAX_TEST]:
                 return
             self._suppress(call, ERROR_OF_CALL_NOT_READ, state)
-        elif (known := self._called_here(call, state)) is not None and len(self._unread) < MAX_PENDING:
-            self._unread.append((known, 1, call, state.function))
+        elif (known := self._called_here(call, state)) is not None:
+            self._leave(known, 1, call, state)
 
     def _visit_unnamed(self, node: Node, state: State) -> None:
         """`data, _ := os.ReadFile(path)`, where the data is used and its error is not."""
@@ -791,8 +791,15 @@ class GoPack(CurlyPack):
             return
         if name in GIVES_ERROR.get(receiver, ()):
             self._suppress(node, ERROR_GIVEN_NO_NAME, state)
-        elif (known := self._called_here(right[0], state)) is not None and len(self._unread) < MAX_PENDING:
-            self._unread.append((known, len(names), node, state.function))
+        elif (known := self._called_here(right[0], state)) is not None:
+            self._leave(known, len(names), node, state)
+
+    def _leave(self, called: tuple[str, str], results: int, node: Node, state: State) -> None:
+        """Keeps a call until it is known whether its function gives an error."""
+        if len(self._unread) < MAX_PENDING:
+            self._unread.append((called, results, node, state.function))
+        else:
+            state.facts.partly_read = True
 
     # What a text says.
 

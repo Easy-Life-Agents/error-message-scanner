@@ -795,3 +795,11 @@ def test_headers_that_are_slow_to_look_through_keep_to_the_time_limit(tmp_path):
     found = scan(tmp_path, seconds=1)
     assert time.monotonic() - begun < 10
     assert any("time limit" in problem for problem in found.problems)
+
+
+def test_every_link_to_code_is_named(tmp_path):
+    (tmp_path / "config/schema").mkdir(parents=True)
+    (tmp_path / "a.txt").write_text("")
+    for name in ("Rakefile", "config/schema/l.schema.yml", "l.rb", "config/l.schema.yml", "l.txt"):
+        (tmp_path / name).symlink_to(tmp_path / "a.txt")
+    assert sorted(scan(tmp_path).links) == ["Rakefile", "config/schema/l.schema.yml", "l.rb"]

@@ -29,9 +29,13 @@ BELOW = re.compile(r"[|>][-+\d]{0,2}[ ]*+(?:#.*+)?")
 REMARK = re.compile(r"(?:(?<=\s)|^)#.*")
 IS_MESSAGE = re.compile(r"(?:\w*M|m)essage")
 CHECKS = "constraints"
-# `{ pattern: '/a/', message: 'It is not valid.' }` on one line.
-IN_BRACES = re.compile(rf"(?<![\w'\"])(?P<name>(?:\w*M|m)essage)\s*+:\s*+(?P<text>{TEXT.pattern})")
-ESCAPED = re.compile(r"\\(.)", re.DOTALL)
+# `{ pattern: '/a/', message: 'It is not valid.' }` on one line: each name with its text, or with what it holds, and
+# what else a name could seem to stand in. A text that goes on below is not read.
+IN_BRACES = re.compile(
+    rf"(?<![\w'\"-])(?P<name>\w++|{TEXT.pattern})\s*+:\s*+(?:(?P<text>{TEXT.pattern}|[^\s'\"{{}}\[\],][^{{}}\[\],\n]*+)"
+    rf"|(?P<holds>[{{\[]))|(?<!\w)(?:{TEXT.pattern})|(?P<remark>(?<=\s)#[^\n]*+)|(?P<open>(?<!\w)['\"])", re.DOTALL,
+)
+ESCAPED = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U(00(?:0[0-9a-fA-F]|10)[0-9a-fA-F]{4})|(.))", re.DOTALL)
 
 
 def is_schema(file: Path) -> bool:
@@ -39,12 +43,20 @@ def is_schema(file: Path) -> bool:
     return file.name.lower().endswith(ENDING) and file.absolute().parts[-3:-1] == ("config", "schema")
 
 
+def _unescaped(found: re.Match) -> str:
+    code = found[1] or found[2] or found[3]
+    if code:
+        # Half of a character is none.
+        return "?" if 0xD800 <= int(code, 16) < 0xE000 else chr(int(code, 16))
+    return " " if found[4] in "nrt\n" else found[4]
+
+
 def _plain(text: str) -> str:
     """A text without the marks around it, as somebody gets to see it."""
     if text[:1] == "'":
         return text[1:-1].replace("''", "'")
     if text[:1] == '"':
-        return ESCAPED.sub(lambda found: " " if found[1] in "nrt\n" else found[1], text[1:-1])
+        return ESCAPED.sub(_unescaped, text[1:-1])
     return text
 
 
@@ -87,13 +99,19 @@ class _Schema:
         found = NAME.match(self.source, place, end)
         if found is None:
             line = self.source[place:end]
-            self._note_reason(line, alone=line.lstrip()[:1] == "#")
+            begin = len(line) - len(line.lstrip(" "))
+            if line[begin : begin + 1] in "-{[" and line.strip():
+                # `- { message: 'It is not valid.' }`
+                inside = next((checks for at, checks in reversed(self.around) if at <= begin), False)
+                self._read_braces(place, end, inside)
+            else:
+                self._note_reason(line, alone=line.lstrip()[:1] == "#")
             return end
         at = len(found["before"])
         while self.around and self.around[-1][0] >= at:
             self.around.pop()
         inside = bool(self.around) and self.around[-1][1]
-        name = found["name"].strip("'\"")
+        name = _plain(found["name"])
         value = found.end()
         self.around.append((at, inside or name == CHECKS))
         text = TEXT.match(self.source, value)
@@ -104,11 +122,8 @@ class _Schema:
             # It is never closed, so what follows is not known.
             self.facts.partly_read = True
             return len(self.source)
-        elif self.source[value : value + 1] == "{":
-            if inside or name == CHECKS:
-                for one in IN_BRACES.finditer(self.source, value, end):
-                    self._add(one["name"], _plain(one["text"]), one[0])
-            self._note_reason(self.source[value:end])
+        elif self.source[value : value + 1] in ("{", "["):
+            self.around[-1] = at, self._read_braces(value, end, self.around[-1][1])
             return end
         else:
             said, after, end = self._read_plain(value, end, at)
@@ -116,6 +131,22 @@ class _Schema:
         if inside and IS_MESSAGE.fullmatch(name):
             self._add(name, said, self.source[place + at : after].rstrip())
         return end
+
+    def _read_braces(self, place: int, end: int, inside: bool) -> bool:
+        """Reads what stands between braces on one line. True when that is a check, for the lines that go on with it."""
+        for one in IN_BRACES.finditer(self.source, place, end):
+            name = _plain(one["name"] or "")
+            if one["holds"]:
+                inside = inside or name == CHECKS
+            elif one["remark"]:
+                self._note_reason(one["remark"])
+            elif one["open"]:
+                # It goes on below this line, so the rest of this one is not known.
+                self.facts.partly_read |= inside or CHECKS in self.source[one.start() : end]
+                break
+            elif inside and IS_MESSAGE.fullmatch(name):
+                self._add(name, _plain(one["text"].rstrip()), one[0].rstrip())
+        return inside
 
     def _read_plain(self, value: int, end: int, at: int) -> tuple[str, int, int]:
         """A text without marks around it, where it ends, and where the line after it begins."""

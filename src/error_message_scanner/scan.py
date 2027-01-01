@@ -880,7 +880,7 @@ def scan(
                     result.name(result.problems, f"{shown}: could not be read ({error.strerror})")
                     continue
                 if stat.S_ISLNK(kind):
-                    if suffix in BY_EXTENSION or suffix in UNCHECKED:
+                    if suffix in BY_EXTENSION or suffix in UNCHECKED or full.name in BY_FILE_NAME or is_schema(full):
                         result.name(result.links, shown)
                     continue
                 if not stat.S_ISREG(kind):

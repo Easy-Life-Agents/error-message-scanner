@@ -40,6 +40,14 @@ def put(folder, files):
     ("      'message': 'It is not valid.'", "It is not valid."),
     ("      notInRangeMessage: 'It is not valid.'", "It is not valid."),
     ("    Two: { pattern: '/a/', message: 'It is not valid.' }", "It is not valid."),
+    ("    Two: { pattern: '/a/', message: It is not valid. }", "It is not valid."),
+    ('    Two: { "message": "It is not valid." }', "It is not valid."),
+    ("    - { message: 'It is not valid.' }", "It is not valid."),
+    ("    { Two: { message: 'It is not valid.' } }", "It is not valid."),
+    ("    Two: [ { message: 'It is not valid.' } ]", "It is not valid."),
+    ("    Two: {\n      pattern: '/a/',\n      message: 'It is not valid.',\n    }", "It is not valid."),
+    ('      "mess\\u0061ge": "It is \\x6eot valid."', "It is not valid."),
+    ("  b: { constraints: { Two: { message: 'It is not valid.' } } }", "It is not valid."),
     ("    AtLeastOneOf:\n      constraints:\n        - Regex:\n            message: 'It is not valid.'",
      "It is not valid."),
     ("      message: 'It is not valid.'\r", "It is not valid."),
@@ -56,6 +64,8 @@ def test_the_text_of_a_check(line, text):
     "shop.settings:\n  constraints:\n    Regex:\n      # message: 'It is not valid.'\n      pattern: 'message: a'",
     "shop.settings:\n  constraints:\n    Regex:\n      about: |\n        message: 'It is not valid.'",
     "shop.settings:\n  constraints:\n    Regex:\n      message: ''\n      message_type: 'a b c'",
+    "shop.settings: { message: 'It is not valid.' }",
+    "shop.settings:\n  constraints: { Regex: { pattern: 'a message: It is not valid.', label: \"message: 'No'\" } }",
     "", "- a\n- b", "---\n...", "a: [1, 2",
 ])
 def test_what_is_no_text_of_a_check(code):
@@ -145,3 +155,17 @@ def test_code_that_is_made_to_be_slow(name, code):
     start = time.process_time()
     assert not scan_source(name, code.encode(), language="YAML" if name.endswith("yml") else None).problem
     assert time.process_time() - start < 8
+
+
+def test_a_reason_inside_a_text_is_none():
+    line = "  constraints: { Regex: { message: 'It failed.%s' } }%s\n"
+    assert len(schema("a:\n" + line % (" # error-scan: ok no", "")).findings) == 1
+    assert schema("a:\n" + line % ("", " # error-scan: ok it is shown beside the field")).findings == []
+
+
+def test_a_text_between_braces_that_goes_on_below_is_named():
+    assert schema("a:\n  constraints: { Regex: { message: 'It\n    failed.' } }\n").partly_read
+
+
+def test_half_a_character_can_be_shown():
+    assert texts(check('      message: "It is \\ud800 not valid."')) == ["It is ? not valid."]

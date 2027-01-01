@@ -387,3 +387,7 @@ def test_what_looks_like_a_text_hides_no_code(before):
 def test_code_that_is_cut_off_or_holds_too_much_is_said_to_be_read_in_part():
     assert read('fn b() {}\nconst A: &str = r#"a"; fn a() {}\n').partly_read
     assert read("fn a() {" + 'print!("a");' * 20_001 + "}").partly_read
+
+
+def test_too_many_calls_to_look_at_are_named():
+    assert read("fn a() {" + "let _ = h();\n" * 20_001 + "}").partly_read

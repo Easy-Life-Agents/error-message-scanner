@@ -1257,8 +1257,12 @@ class RustPack(CurlyPack):
                 state.facts.suppressions.append(Suppression(line_of(node), text_of(node), state.function, words))
             return
         owner = class_name(state.above) if receiver in ("self", "Self") else "" if not receiver else None
-        if owner is not None and len(self._unread) < MAX_PENDING and not ASKS.fullmatch(name):
+        if owner is None or ASKS.fullmatch(name):
+            return
+        if len(self._unread) < MAX_PENDING:
             self._unread.append(((owner, name), node, words, state.function))
+        else:
+            state.facts.partly_read = True
 
     def _visit_let(self, node: Node, state: State) -> None:
         """`let _ = save(order);`"""
